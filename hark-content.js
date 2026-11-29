@@ -246,19 +246,16 @@
   function probeRoots() {
     const sidebar = document.querySelector('[data-testid="projects-column"]');
     const outside = (node) => node && (!sidebar || !sidebar.contains(node));
-    const roots = [];
-    // Skip the bubble itself: its row is the layout node, the bubble keeps Hark's own alignment.
-    const bubble = document.querySelector('[data-testid="message-bubble"], [data-testid="summary-card"]');
-    if (bubble && bubble.parentElement && outside(bubble.parentElement)) roots.push(bubble.parentElement);
-    // The send box is sized on its own, so its chain starts above it (the glass keeps its width).
+    // The send box is the one anchor that always exists; its chain already covers the whole column.
+    // Probing a message instead would make its row part of the "column stack" and stop it from being
+    // stretched later on (that is what kept the message blocks at their old width).
     const glass = composeGlass();
-    const composer = glass
+    const start = glass
       ? glass.parentElement
       : document.querySelector('[data-testid="chat-input"]') ||
         document.querySelector('textarea') ||
         document.querySelector('[contenteditable="true"]');
-    if (outside(composer)) roots.push(composer);
-    return roots;
+    return outside(start) ? [start] : [];
   }
 
   function composeGlass() {
@@ -351,15 +348,16 @@
     for (const host of hosts) widths.set(host, host.getBoundingClientRect().width);
     for (const host of hosts) {
       const measured = widths.get(host);
-      if (columnWidth && measured && measured < columnWidth - 24) {
-        // The row refused to stretch (inline/fit-content ancestor): pin it to the column width.
-        const grandparent = host.parentElement ? getComputedStyle(host.parentElement) : null;
-        if (grandparent && grandparent.display.includes('flex') && (grandparent.flexDirection || 'row').startsWith('row')) {
-          setImportant(host, 'flex', `0 0 ${columnWidth}px`);
-        }
-        setImportant(host, 'width', columnWidth + 'px');
-        widths.set(host, host.clientWidth || columnWidth);
+      if (!columnWidth || !measured || measured >= columnWidth - 24) continue;
+      // The row refused to stretch (inline/fit-content ancestor): pin it, then trust what it
+      // actually became instead of assuming the column width, so nothing can overhang and clip.
+      const grandparent = host.parentElement ? getComputedStyle(host.parentElement) : null;
+      if (grandparent && grandparent.display.includes('flex') && (grandparent.flexDirection || 'row').startsWith('row')) {
+        setImportant(host, 'flex', `0 0 ${columnWidth}px`);
       }
+      setImportant(host, 'width', columnWidth + 'px');
+      const after = host.getBoundingClientRect().width;
+      widths.set(host, after ? Math.min(after, columnWidth) : measured);
     }
     for (const { element, host } of items) {
       const available = widths.get(host) || 0;
@@ -471,6 +469,8 @@
       console.info(`[Hark 额度与壁纸] 目标 ${px}px，实际容器链：${chain.join(' < ')}${measured ? `；${measured}` : ''}`);
       const bubbles = describeMessages();
       if (bubbles) console.info(`[Hark 额度与壁纸] 气泡链：${bubbles}`);
+      const ids = [...new Set([...document.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')))];
+      console.info(`[Hark 额度与壁纸] 页面 testid（${ids.length}）：${ids.slice(0, 40).join(' ')}`);
     }, 800);
   }
   function applyLayout(value) {
