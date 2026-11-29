@@ -358,6 +358,10 @@
       setImportant(list, 'max-width', 'none');
       setImportant(list, 'min-width', '0');
     }
+    // The column carries inner padding (1020 column → 988 usable), so the bound is the message
+    // list's own width. Using the column width here made every block 32px too wide and clipped.
+    const listWidth = list ? list.getBoundingClientRect().width : 0;
+    const bound = listWidth > 0 && columnWidth > 0 ? Math.min(listWidth, columnWidth) : listWidth || columnWidth || 0;
     const items = [];
     for (const block of messageBlocks()) {
       setImportant(block, 'max-width', 'none');
@@ -379,16 +383,16 @@
     for (const host of hosts) widths.set(host, host.getBoundingClientRect().width);
     for (const host of hosts) {
       const measured = widths.get(host);
-      if (!columnWidth || !measured || measured >= columnWidth - 24) continue;
+      if (!bound || !measured || measured >= bound - 24) continue;
       // The row refused to stretch (inline/fit-content ancestor): pin it, then trust what it
-      // actually became instead of assuming the column width, so nothing can overhang and clip.
+      // actually became instead of assuming the bound, so nothing can overhang and clip.
       const grandparent = host.parentElement ? getComputedStyle(host.parentElement) : null;
       if (grandparent && grandparent.display.includes('flex') && (grandparent.flexDirection || 'row').startsWith('row')) {
-        setImportant(host, 'flex', `0 0 ${columnWidth}px`);
+        setImportant(host, 'flex', `0 0 ${bound}px`);
       }
-      setImportant(host, 'width', columnWidth + 'px');
+      setImportant(host, 'width', bound + 'px');
       const after = host.getBoundingClientRect().width;
-      widths.set(host, after ? Math.min(after, columnWidth) : measured);
+      widths.set(host, after ? Math.min(after, bound) : measured);
     }
     for (const { block, host } of items) {
       const available = widths.get(host) || 0;
@@ -491,7 +495,9 @@
       }
       const glass = chatInput();
       const card = document.querySelector('[data-testid="summary-reader"]');
+      const list = document.querySelector('[data-testid="message-list"]');
       const measured = [
+        list ? `消息区 ${Math.round(list.getBoundingClientRect().width)}px` : '',
         glass ? `输入框 ${Math.round(glass.getBoundingClientRect().width)}px` : '',
         card ? `卡片 ${Math.round(card.getBoundingClientRect().width)}px` : '',
       ].filter(Boolean).join('，');
