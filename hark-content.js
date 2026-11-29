@@ -42,6 +42,17 @@
       --hark-composer-bg: rgba(30, 41, 59, 0);
       --hark-composer-text: inherit;
       --hark-composer-border: inherit;
+      --hark-shape-radius: 36.688px;
+    }
+    /* Rounded surfaces are painted by [data-continuous-fill] with a clip-path: path(...) written for
+       the size at generation time. Hark rewrites whole style attributes on mount, which drops an
+       inline override and brings that stale path back (way-too-round corners, slivers at the card
+       corners). A stylesheet rule with !important survives that, and stays size-relative. */
+    [data-testid="summary-reader"] [data-continuous-fill],
+    [data-testid="message-list"] [data-continuous-fill],
+    [data-testid="message-bubble"] [data-continuous-fill],
+    [data-testid="summary-card"] [data-continuous-fill] {
+      clip-path: inset(0 round var(--hark-shape-radius, 36.688px)) !important;
     }
     pre, [class*="whitespace-pre"] {
       overflow-x: auto !important;
@@ -337,13 +348,11 @@
           break;
         }
       }
-      if (!shapeRadius) shapeRadius = 24;
     }
-    const value = `inset(0 round ${shapeRadius}px)`;
+    if (shapeRadius) document.documentElement.style.setProperty('--hark-shape-radius', shapeRadius + 'px');
+    // Drop inline overrides written by older builds; the stylesheet rule replaces them.
     for (const fill of fills) {
-      if (fill.style.getPropertyValue('clip-path') !== value || fill.style.getPropertyPriority('clip-path') !== 'important') {
-        fill.style.setProperty('clip-path', value, 'important');
-      }
+      if (fill.style.getPropertyValue('clip-path').startsWith('inset(')) fill.style.removeProperty('clip-path');
     }
   }
 
@@ -541,7 +550,7 @@
     }
   }
   // Hark re-renders the stack on route changes and window resizes; re-apply whenever it may move.
-  window.addEventListener('resize', () => applyColumnWidth(chatTarget));
+  window.addEventListener('resize', () => scan());
   chrome.storage.local.get(LAYOUT_KEY).then((stored) => applyLayout(stored[LAYOUT_KEY])).catch(() => applyLayout(undefined));
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes[LAYOUT_KEY]) applyLayout(changes[LAYOUT_KEY].newValue);
@@ -572,6 +581,7 @@
 
   function force(element, property, value) {
     remember(element, property);
+    if (element.style.getPropertyValue(property) === value && element.style.getPropertyPriority(property) === 'important') return;
     element.style.setProperty(property, value, 'important');
   }
 
@@ -633,6 +643,11 @@
 
   new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
   scan();
+  // Hark mounts React after document_idle and rewrites whole style attributes (which drops our
+  // inline !important clip-path, so its own path — generated for the mount-time size — takes over and
+  // the corners come out far too round). Re-assert a few times once layout and fonts have settled.
+  for (const delay of [250, 700, 1500, 3000]) setTimeout(scan, delay);
+  window.addEventListener('load', () => setTimeout(scan, 200));
   document.documentElement?.setAttribute('data-hark-content', '1');
   console.info('[Hark 额度与壁纸] content fix active');
 })();
