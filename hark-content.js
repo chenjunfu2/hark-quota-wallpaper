@@ -320,8 +320,9 @@
   // resolve against that shrunken row, and a fixed px width would overhang a row that stayed narrow
   // (that overflowed the page and clipped the text). So the rows around each message are stretched to
   // 100% of the (already widened) message list first, and only then does the bubble take its share.
-  function applyMessageWidth(percent, nodes) {
+  function applyMessageWidth(percent, nodes, columnWidth) {
     const share = Math.min(100, Math.max(40, percent || 100));
+    const items = [];
     document.querySelectorAll(MESSAGE_SELECTOR).forEach((element) => {
       setImportant(element, 'max-width', 'none');
       setImportant(element, 'box-sizing', 'border-box');
@@ -340,8 +341,37 @@
         setImportant(parent, 'min-width', '0');
         parent = parent.parentElement;
       }
-      setImportant(element, 'width', share + '%');
+      if (element.parentElement) items.push({ element, host: element.parentElement });
     });
+    if (!items.length) return;
+    // Measure first, write second. A percentage would resolve against a row that is still
+    // shrink-wrapped around the text, which is what kept the bubbles at their old size.
+    const hosts = new Set(items.map((item) => item.host));
+    const widths = new Map();
+    for (const host of hosts) widths.set(host, host.getBoundingClientRect().width);
+    for (const host of hosts) {
+      const measured = widths.get(host);
+      if (columnWidth && measured && measured < columnWidth - 24) {
+        // The row refused to stretch (inline/fit-content ancestor): pin it to the column width.
+        const grandparent = host.parentElement ? getComputedStyle(host.parentElement) : null;
+        if (grandparent && grandparent.display.includes('flex') && (grandparent.flexDirection || 'row').startsWith('row')) {
+          setImportant(host, 'flex', `0 0 ${columnWidth}px`);
+        }
+        setImportant(host, 'width', columnWidth + 'px');
+        widths.set(host, host.clientWidth || columnWidth);
+      }
+    }
+    for (const { element, host } of items) {
+      const available = widths.get(host) || 0;
+      if (!available) continue;
+      const target = Math.round((available * share) / 100);
+      // A flex-grow item ignores `width`; the basis is what actually decides its size.
+      const parentStyle = host ? getComputedStyle(host) : null;
+      if (parentStyle && parentStyle.display.includes('flex') && (parentStyle.flexDirection || 'row').startsWith('row')) {
+        setImportant(element, 'flex', `0 0 ${target}px`);
+      }
+      setImportant(element, 'width', target + 'px');
+    }
   }
 
   function applyColumnWidth(px) {
@@ -390,7 +420,7 @@
       ancestor = ancestor.parentElement;
     }
     applyComposerWidth(composerTarget, width);
-    applyMessageWidth(messageTarget, layoutNodes);
+    applyMessageWidth(messageTarget, layoutNodes, width);
   }
 
   const LAYOUT_KEY = 'hark-switch.layout';
@@ -400,6 +430,27 @@
   let layoutNodes = new Set();
   let lastChatWidth = 0;
   let lastComposerWidth = 0;
+  let lastMessageWidth = 0;
+  function describeNode(node) {
+    if (!node) return '无';
+    const testid = node.getAttribute('data-testid');
+    const name = typeof node.className === 'string' ? node.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join('.') : '';
+    const style = getComputedStyle(node);
+    return `<${node.tagName.toLowerCase()}${testid ? `[${testid}]` : ''}${name ? '.' + name : ''} 实测${Math.round(node.getBoundingClientRect().width)} 设${node.style.getPropertyValue('width') || '-'} display:${style.display} dir:${style.flexDirection}>`;
+  }
+
+  function describeMessages() {
+    const bubble = document.querySelector('[data-testid="message-bubble"]');
+    if (!bubble) return '';
+    const parts = [describeNode(bubble)];
+    let parent = bubble.parentElement;
+    for (let depth = 0; parent && depth < 3; depth += 1) {
+      parts.push(describeNode(parent));
+      parent = parent.parentElement;
+    }
+    return parts.join(' ← ');
+  }
+
   // One compact line per width change so a failure is diagnosable from the console.
   function reportColumn(px) {
     setTimeout(() => {
@@ -418,6 +469,8 @@
         card ? `卡片 ${Math.round(card.getBoundingClientRect().width)}px` : '',
       ].filter(Boolean).join('，');
       console.info(`[Hark 额度与壁纸] 目标 ${px}px，实际容器链：${chain.join(' < ')}${measured ? `；${measured}` : ''}`);
+      const bubbles = describeMessages();
+      if (bubbles) console.info(`[Hark 额度与壁纸] 气泡链：${bubbles}`);
     }, 800);
   }
   function applyLayout(value) {
@@ -435,9 +488,10 @@
     root.style.setProperty('--hark-chat-width', chatWidth + 'px');
     root.style.setProperty('--hark-card-width', cardWidth + 'px');
     applyColumnWidth(chatWidth);
-    if (chatWidth !== lastChatWidth || composerWidth !== lastComposerWidth) {
+    if (chatWidth !== lastChatWidth || composerWidth !== lastComposerWidth || messageWidth !== lastMessageWidth) {
       lastChatWidth = chatWidth;
       lastComposerWidth = composerWidth;
+      lastMessageWidth = messageWidth;
       reportColumn(chatWidth);
     }
   }
