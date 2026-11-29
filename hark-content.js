@@ -70,20 +70,22 @@
     html[data-hark-project] :is(._1v8i1ba8, ._1v8i1baa) {
       max-width: min(var(--hark-card-width, 960px), 92vw) !important;
     }
-    /* Chat column: Hark pins the column and composer to 768px through wrapper widths, so release
-       those first, then size the column itself and let the parent centre it. */
+    /* Chat column: Hark wraps it in a fixed-width stack, so max-width on the column alone has no
+       effect (100% still means the narrow wrapper). Release the whole stack to the viewport, then
+       size the column and let its parent centre it. */
     div:has([data-testid="chat-column"]) {
+      width: 100vw !important;
       max-width: none !important;
     }
     [data-testid="chat-column"] {
       flex: 0 0 auto !important;
-      width: min(var(--hark-chat-width, 960px), 100%) !important;
+      width: min(var(--hark-chat-width, 960px), 100vw) !important;
       max-width: none !important;
       margin-left: auto !important;
       margin-right: auto !important;
     }
     .jpeo2sh {
-      width: min(var(--hark-chat-width, 960px), 100%) !important;
+      width: min(var(--hark-chat-width, 960px), 100vw) !important;
     }
     /* Composer / send box: recolour its rounded fill and 1px stroke. */
     html[data-hark-composer-bg] [data-composer-glass] [data-continuous-fill] {
