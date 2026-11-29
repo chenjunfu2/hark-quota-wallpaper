@@ -6,7 +6,6 @@
 // :has(pre)) pushes Hark's sidebar and message column out of place.
 (() => {
   const CODE_SELECTOR = 'pre, [class*="whitespace-pre"], [class*="break-all"]';
-  const MESSAGE_SELECTOR = '[data-testid="message-bubble"], [data-testid="summary-card"]';
   const INTERFACE_KEY = 'hark-switch.interface';
   const touched = new Map();
   const UI_DEFAULTS = {
@@ -249,12 +248,9 @@
     // The send box is the one anchor that always exists; its chain already covers the whole column.
     // Probing a message instead would make its row part of the "column stack" and stop it from being
     // stretched later on (that is what kept the message blocks at their old width).
+    const input = chatInput();
     const glass = composeGlass();
-    const start = glass
-      ? glass.parentElement
-      : document.querySelector('[data-testid="chat-input"]') ||
-        document.querySelector('textarea') ||
-        document.querySelector('[contenteditable="true"]');
+    const start = glass ? glass.parentElement : input && (composerRow(input) || input.parentElement);
     return outside(start) ? [start] : [];
   }
 
@@ -262,31 +258,45 @@
     return document.querySelector('[data-composer-glass]');
   }
 
-  // The glass ring only paints the pill background; the placeholder and the +/mic buttons are
-  // siblings in the row above it. Resizing the ring alone therefore left the text and buttons behind,
-  // so the width goes on the first ancestor that holds the buttons and no message content.
-  function composerRow(glass) {
-    let element = glass.parentElement;
+  function chatInput() {
+    return (
+      document.querySelector('[data-testid="chat-input"]') ||
+      document.querySelector('textarea') ||
+      document.querySelector('[contenteditable="true"]')
+    );
+  }
+
+  // The row that carries the send box: it holds the buttons and no message list.
+  function composerRow(anchor) {
+    let element = anchor.parentElement;
     for (let depth = 0; element && depth < 5; depth += 1) {
-      if (element.querySelector('button, [role="button"]') && !element.querySelector('[data-testid="message-bubble"]')) return element;
+      if (element.querySelector('button, [role="button"]') && !element.querySelector('[data-testid="message-list"]')) return element;
       element = element.parentElement;
     }
     return null;
   }
 
-  // The send box sits inside the widened column but often wants a narrower width of its own.
+  // Sizes the send box. The pill ring ([data-composer-glass]) may be absent, in which case the input
+  // itself anchors the row; the row is the first ancestor that holds the buttons and no message.
   // 0 means "follow the chat column width".
   function applyComposerWidth(width, columnWidth) {
     const glass = composeGlass();
-    if (!glass) return;
+    const input = chatInput();
+    const anchor = glass || input;
+    if (!anchor) return;
     const target = Math.round(width > 0 ? Math.min(width, columnWidth) : columnWidth);
-    const row = composerRow(glass);
-    const host = row || glass;
+    const row = composerRow(anchor);
+    const host = row || anchor;
     setImportant(host, 'width', target + 'px');
     setImportant(host, 'max-width', '100%');
     setImportant(host, 'margin-left', 'auto');
     setImportant(host, 'margin-right', 'auto');
-    if (!row) return;
+    // A flex-grow row would ignore `width`; the basis is what decides its size.
+    const parent = host.parentElement ? getComputedStyle(host.parentElement) : null;
+    if (parent && parent.display.includes('flex') && (parent.flexDirection || 'row').startsWith('row')) {
+      setImportant(host, 'flex', `0 0 ${target}px`);
+    }
+    if (!glass || !row) return;
     // The ring now follows the row instead of dictating it.
     setImportant(glass, 'width', '100%');
     glass.style.removeProperty('margin-left');
@@ -317,31 +327,52 @@
   // resolve against that shrunken row, and a fixed px width would overhang a row that stayed narrow
   // (that overflowed the page and clipped the text). So the rows around each message are stretched to
   // 100% of the (already widened) message list first, and only then does the bubble take its share.
-  function applyMessageWidth(percent, nodes, columnWidth) {
+  // Hark does not expose test ids for bubbles or summary cards ("message-bubble" / "summary-card"
+  // are gone), but every rounded surface is painted by a [data-continuous-fill] span whose parent is
+  // the block itself. That is the structure-independent anchor used here.
+  function messageBlocks() {
+    const list = document.querySelector('[data-testid="message-list"]');
+    const sidebar = document.querySelector('[data-testid="projects-column"]');
+    const input = document.querySelector('[data-testid="chat-input"]');
+    const blocks = [];
+    document.querySelectorAll('[data-continuous-fill]').forEach((fill) => {
+      const block = fill.parentElement;
+      if (!block || block === list || blocks.includes(block)) return;
+      if (sidebar && sidebar.contains(block)) return;
+      // The send box paints through the same layer; it has its own width setting.
+      if (input && block.contains(input)) return;
+      // The opened card is sized by its reader container instead.
+      if (block.getAttribute('data-testid') === 'summary-reader') return;
+      // Keep only the outermost block: a card inside a bubble follows the bubble.
+      if (blocks.some((outer) => outer.contains(block))) return;
+      blocks.push(block);
+    });
+    return blocks;
+  }
+
+  function applyMessageWidth(percent, columnWidth) {
     const share = Math.min(100, Math.max(40, percent || 100));
+    const list = document.querySelector('[data-testid="message-list"]');
+    if (list) {
+      setImportant(list, 'width', '100%');
+      setImportant(list, 'max-width', 'none');
+      setImportant(list, 'min-width', '0');
+    }
     const items = [];
-    document.querySelectorAll(MESSAGE_SELECTOR).forEach((element) => {
-      setImportant(element, 'max-width', 'none');
-      setImportant(element, 'box-sizing', 'border-box');
-      // A summary card inside a bubble already inherits the bubble's width.
-      const nested = element.parentElement && element.parentElement.closest('[data-testid="message-bubble"]');
-      if (nested) {
-        setImportant(element, 'width', '100%');
-        return;
-      }
-      let parent = element.parentElement;
-      for (let depth = 0; parent && depth < 6; depth += 1) {
-        // Never restyle the widened stack, and never a wrapper that is itself a message.
-        if (nodes.has(parent) || parent.matches(MESSAGE_SELECTOR)) break;
+    for (const block of messageBlocks()) {
+      setImportant(block, 'max-width', 'none');
+      setImportant(block, 'box-sizing', 'border-box');
+      let parent = block.parentElement;
+      for (let depth = 0; parent && parent !== list && depth < 6; depth += 1) {
         setImportant(parent, 'width', '100%');
         setImportant(parent, 'max-width', 'none');
         setImportant(parent, 'min-width', '0');
         parent = parent.parentElement;
       }
-      if (element.parentElement) items.push({ element, host: element.parentElement });
-    });
+      if (block.parentElement) items.push({ block, host: block.parentElement });
+    }
     if (!items.length) return;
-    // Measure first, write second. A percentage would resolve against a row that is still
+    // Measure first, write second: a percentage would resolve against a row that is still
     // shrink-wrapped around the text, which is what kept the bubbles at their old size.
     const hosts = new Set(items.map((item) => item.host));
     const widths = new Map();
@@ -359,16 +390,16 @@
       const after = host.getBoundingClientRect().width;
       widths.set(host, after ? Math.min(after, columnWidth) : measured);
     }
-    for (const { element, host } of items) {
+    for (const { block, host } of items) {
       const available = widths.get(host) || 0;
       if (!available) continue;
       const target = Math.round((available * share) / 100);
       // A flex-grow item ignores `width`; the basis is what actually decides its size.
-      const parentStyle = host ? getComputedStyle(host) : null;
-      if (parentStyle && parentStyle.display.includes('flex') && (parentStyle.flexDirection || 'row').startsWith('row')) {
-        setImportant(element, 'flex', `0 0 ${target}px`);
+      const parentStyle = getComputedStyle(host);
+      if (parentStyle.display.includes('flex') && (parentStyle.flexDirection || 'row').startsWith('row')) {
+        setImportant(block, 'flex', `0 0 ${target}px`);
       }
-      setImportant(element, 'width', target + 'px');
+      setImportant(block, 'width', target + 'px');
     }
   }
 
@@ -392,8 +423,6 @@
       }
     }
     if (!targets.size || !topmost) return;
-    // Remember the stack so the per-message pass knows where the widened list begins.
-    layoutNodes = targets;
     for (const element of targets) {
       setImportant(element, 'width', width + 'px');
       setImportant(element, 'max-width', 'none');
@@ -418,14 +447,13 @@
       ancestor = ancestor.parentElement;
     }
     applyComposerWidth(composerTarget, width);
-    applyMessageWidth(messageTarget, layoutNodes, width);
+    applyMessageWidth(messageTarget, width);
   }
 
   const LAYOUT_KEY = 'hark-switch.layout';
   let chatTarget = 960;
   let composerTarget = 0;
   let messageTarget = 100;
-  let layoutNodes = new Set();
   let lastChatWidth = 0;
   let lastComposerWidth = 0;
   let lastMessageWidth = 0;
@@ -438,15 +466,16 @@
   }
 
   function describeMessages() {
-    const bubble = document.querySelector('[data-testid="message-bubble"]');
-    if (!bubble) return '';
-    const parts = [describeNode(bubble)];
-    let parent = bubble.parentElement;
-    for (let depth = 0; parent && depth < 3; depth += 1) {
+    const blocks = messageBlocks();
+    if (!blocks.length) return '';
+    const block = blocks[0];
+    const parts = [describeNode(block)];
+    let parent = block.parentElement;
+    for (let depth = 0; parent && depth < 2; depth += 1) {
       parts.push(describeNode(parent));
       parent = parent.parentElement;
     }
-    return parts.join(' ← ');
+    return `共 ${blocks.length} 块；${parts.join(' ← ')}`;
   }
 
   // One compact line per width change so a failure is diagnosable from the console.
@@ -460,7 +489,7 @@
         chain.push(`${element.tagName.toLowerCase()}${name ? '.' + name : ''}=${Math.round(element.getBoundingClientRect().width)}`);
         element = element.parentElement;
       }
-      const glass = composeGlass();
+      const glass = chatInput();
       const card = document.querySelector('[data-testid="summary-reader"]');
       const measured = [
         glass ? `输入框 ${Math.round(glass.getBoundingClientRect().width)}px` : '',
