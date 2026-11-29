@@ -42,6 +42,7 @@
       --hark-composer-bg: rgba(30, 41, 59, 0);
       --hark-composer-text: inherit;
       --hark-composer-border: inherit;
+      --hark-message-width: 100%;
     }
     pre, [class*="whitespace-pre"] {
       overflow-x: auto !important;
@@ -105,6 +106,9 @@
       color: var(--hark-bubbleAssistant-text) !important;
       border-radius: 18px !important;
       overflow: hidden !important;
+      width: 100% !important;
+      /* Hark caps bubbles at its own px width, so without this they stop growing with the column. */
+      max-width: var(--hark-message-width, 100%) !important;
     }
     [data-testid="message-bubble"] :is(p, li, h1, h2, h3, h4, strong, em, a) {
       color: var(--hark-bubbleAssistant-text) !important;
@@ -131,6 +135,8 @@
     }
     [data-testid="summary-card"] {
       color: var(--hark-cardPreview-text) !important;
+      width: 100% !important;
+      max-width: var(--hark-message-width, 100%) !important;
     }
     [data-testid="summary-card"] :is(p, span, h1, h2, h3, h4, strong, em, a) {
       color: var(--hark-cardPreview-text) !important;
@@ -264,16 +270,35 @@
     return document.querySelector('[data-composer-glass]');
   }
 
-  // The send box sits inside the widened column but usually wants a narrower width of its own.
+  // The glass ring only paints the pill background; the placeholder and the +/mic buttons are
+  // siblings in the row above it. Resizing the ring alone therefore left the text and buttons behind,
+  // so the width goes on the first ancestor that holds the buttons and no message content.
+  function composerRow(glass) {
+    let element = glass.parentElement;
+    for (let depth = 0; element && depth < 5; depth += 1) {
+      if (element.querySelector('button, [role="button"]') && !element.querySelector('[data-testid="message-bubble"]')) return element;
+      element = element.parentElement;
+    }
+    return null;
+  }
+
+  // The send box sits inside the widened column but often wants a narrower width of its own.
   // 0 means "follow the chat column width".
   function applyComposerWidth(width, columnWidth) {
     const glass = composeGlass();
     if (!glass) return;
-    const target = width > 0 ? Math.min(width, columnWidth) : columnWidth;
-    setImportant(glass, 'width', Math.round(target) + 'px');
-    setImportant(glass, 'max-width', '100%');
-    setImportant(glass, 'margin-left', 'auto');
-    setImportant(glass, 'margin-right', 'auto');
+    const target = Math.round(width > 0 ? Math.min(width, columnWidth) : columnWidth);
+    const row = composerRow(glass);
+    const host = row || glass;
+    setImportant(host, 'width', target + 'px');
+    setImportant(host, 'max-width', '100%');
+    setImportant(host, 'margin-left', 'auto');
+    setImportant(host, 'margin-right', 'auto');
+    if (!row) return;
+    // The ring now follows the row instead of dictating it.
+    setImportant(glass, 'width', '100%');
+    glass.style.removeProperty('margin-left');
+    glass.style.removeProperty('margin-right');
   }
 
   // The reader paints its rounded surface with clip-path: path("M 36.688 0 …"), i.e. a path drawn
@@ -373,11 +398,14 @@
     const cardWidth = Math.min(1600, Math.max(600, Number(source.cardWidth) || 960));
     // 0 = the send box follows the chat column width.
     const composerWidth = Math.min(1600, Math.max(0, Number(source.composerWidth) || 0));
+    // Share of the chat column that bubbles and summary cards may occupy.
+    const messageWidth = Math.min(100, Math.max(40, Number(source.messageWidth) || 100));
     chatTarget = chatWidth;
     composerTarget = composerWidth;
     const root = document.documentElement;
     root.style.setProperty('--hark-chat-width', chatWidth + 'px');
     root.style.setProperty('--hark-card-width', cardWidth + 'px');
+    root.style.setProperty('--hark-message-width', messageWidth + '%');
     applyColumnWidth(chatWidth);
     if (chatWidth !== lastChatWidth || composerWidth !== lastComposerWidth) {
       lastChatWidth = chatWidth;

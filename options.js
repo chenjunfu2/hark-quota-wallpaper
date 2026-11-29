@@ -500,6 +500,7 @@ function bindEvents() {
   $('chat-width').addEventListener('input', (event) => saveLayoutSoon('chatWidth', event));
   $('card-width').addEventListener('input', (event) => saveLayoutSoon('cardWidth', event));
   $('composer-width').addEventListener('input', (event) => saveLayoutSoon('composerWidth', event));
+  $('message-width').addEventListener('input', (event) => saveLayoutSoon('messageWidth', event));
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !(changes[WALLPAPER_KEY] || changes[UPLOAD_KEY])) return;
@@ -579,6 +580,7 @@ function normalizeLayout(value) {
     chatWidth: Math.min(1600, Math.max(480, Number(source.chatWidth) || 960)),
     cardWidth: Math.min(1600, Math.max(600, Number(source.cardWidth) || 960)),
     composerWidth: Math.min(1600, Math.max(0, Number(source.composerWidth) || 0)),
+    messageWidth: Math.min(100, Math.max(40, Number(source.messageWidth) || 100)),
   };
 }
 
@@ -588,6 +590,7 @@ async function loadLayout() {
   $('chat-width').value = String(settings.chatWidth);
   $('card-width').value = String(settings.cardWidth);
   $('composer-width').value = String(settings.composerWidth);
+  $('message-width').value = String(settings.messageWidth);
 }
 
 async function saveLayout(patch) {
