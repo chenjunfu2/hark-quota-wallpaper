@@ -42,17 +42,6 @@
       --hark-composer-bg: rgba(30, 41, 59, 0);
       --hark-composer-text: inherit;
       --hark-composer-border: inherit;
-      --hark-shape-radius: 36.688px;
-    }
-    /* Rounded surfaces are painted by [data-continuous-fill] with a clip-path: path(...) written for
-       the size at generation time. Hark rewrites whole style attributes on mount, which drops an
-       inline override and brings that stale path back (way-too-round corners, slivers at the card
-       corners). A stylesheet rule with !important survives that, and stays size-relative. */
-    [data-testid="summary-reader"] [data-continuous-fill],
-    [data-testid="message-list"] [data-continuous-fill],
-    [data-testid="message-bubble"] [data-continuous-fill],
-    [data-testid="summary-card"] [data-continuous-fill] {
-      clip-path: inset(0 round var(--hark-shape-radius, 36.688px)) !important;
     }
     pre, [class*="whitespace-pre"] {
       overflow-x: auto !important;
@@ -82,7 +71,8 @@
     /* The opened card is clipped by its reader container: Hark sizes [data-testid="summary-reader"]
        to ~720px and paints the rounded surface through a sibling [data-continuous-fill] whose
        clip-path is a fixed path for that 720px box. Resizing only the inner content div therefore
-       left the old 720px surface behind (the white margins). Widen the reader here; applyFillShapes()
+       left the old 720px surface behind (the white margins). Widen the reader here; Hark re-measures
+       its rounded surface by itself.
        rebuilds the surface with a size-relative inset. */
     [data-testid="summary-reader"] {
       width: min(var(--hark-card-width, 960px), 92vw) !important;
@@ -314,44 +304,14 @@
     glass.style.removeProperty('margin-right');
   }
 
-  // Every rounded surface is painted by [data-continuous-fill] with clip-path: path("M 36.688 0 …"),
-  // i.e. a path drawn for the box size at generation time. Hark does not always regenerate it when
-  // the width changes through CSS, so the paint stays at the old size while the text reflows to the
-  // new one (the "text wider than its bubble" look). The path's first coordinate is the corner
-  // radius, so it is read once and reused to build a size-relative inset instead.
-  let shapeRadius = 0;
-  function fillRadius(fill) {
-    const style = fill.getAttribute('style') || '';
-    const match = /path\(\s*"?M\s+([\d.]+)/i.exec(style);
-    const parsed = match ? Number(match[1]) : NaN;
-    return Number.isFinite(parsed) && parsed > 0 && parsed <= 120 ? parsed : 0;
-  }
-
+  // Rounded surfaces are painted by [data-continuous-fill] with clip-path: path(...). Hark measures
+  // the box itself and rewrites that path whenever the size changes (verified against a saved DOM:
+  // a 764x200 bubble carried a path for exactly 764x200). The path is also a *squircle*, i.e. visibly
+  // less round than a circular radius of the same value, so replacing it with inset(0 round R) made
+  // every bubble look like a sausage. The only thing left to clean up is inline overrides written by
+  // older builds of this extension.
   function applyFillShapes() {
-    const fills = [];
-    const reader = document.querySelector('[data-testid="summary-reader"] [data-continuous-fill]');
-    if (reader) fills.push(reader);
-    for (const block of messageBlocks()) {
-      for (const child of block.children) {
-        if (child.getAttribute('data-continuous-fill') !== null) {
-          fills.push(child);
-          break;
-        }
-      }
-    }
-    if (!fills.length) return;
-    if (!shapeRadius) {
-      for (const fill of fills) {
-        const radius = fillRadius(fill);
-        if (radius) {
-          shapeRadius = radius;
-          break;
-        }
-      }
-    }
-    if (shapeRadius) document.documentElement.style.setProperty('--hark-shape-radius', shapeRadius + 'px');
-    // Drop inline overrides written by older builds; the stylesheet rule replaces them.
-    for (const fill of fills) {
+    for (const fill of document.querySelectorAll('[data-continuous-fill]')) {
       if (fill.style.getPropertyValue('clip-path').startsWith('inset(')) fill.style.removeProperty('clip-path');
     }
   }
@@ -643,9 +603,8 @@
 
   new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
   scan();
-  // Hark mounts React after document_idle and rewrites whole style attributes (which drops our
-  // inline !important clip-path, so its own path — generated for the mount-time size — takes over and
-  // the corners come out far too round). Re-assert a few times once layout and fonts have settled.
+  // Hark mounts React after document_idle and rewrites whole style attributes, so a pass that runs
+  // before that measures an unfinished layout. Re-run a few times once layout and fonts settle.
   for (const delay of [250, 700, 1500, 3000]) setTimeout(scan, delay);
   window.addEventListener('load', () => setTimeout(scan, 200));
   document.documentElement?.setAttribute('data-hark-content', '1');
