@@ -61,31 +61,27 @@
     }
     /* Card width only; never the layout wrappers. Always centred. */
     :is(._1v8i1ba8, ._1v8i1baa) {
-      max-width: min(840px, 92vw) !important;
+      max-width: none !important;
+      width: 100% !important;
       margin-left: auto !important;
       margin-right: auto !important;
       background: var(--hark-card-bg) !important;
       color: var(--hark-card-text) !important;
     }
-    html[data-hark-project] :is(._1v8i1ba8, ._1v8i1baa) {
+    /* The opened card is clipped by its reader container: Hark sizes [data-testid="summary-reader"]
+       to ~720px and paints the rounded surface through a sibling [data-continuous-fill] whose
+       clip-path is a fixed path for that 720px box. Resizing only the inner content div therefore
+       left the old 720px surface behind (the white margins). Widen the reader, and replace the
+       hard-coded path with a size-relative rounded inset so the surface follows. */
+    [data-testid="summary-reader"] {
+      width: min(var(--hark-card-width, 960px), 92vw) !important;
       max-width: min(var(--hark-card-width, 960px), 92vw) !important;
-    }
-    /* Chat column: Hark wraps it in a fixed-width stack, so max-width on the column alone has no
-       effect (100% still means the narrow wrapper). Release the whole stack to the viewport, then
-       size the column and let its parent centre it. */
-    div:has([data-testid="chat-column"]) {
-      width: 100vw !important;
-      max-width: none !important;
-    }
-    [data-testid="chat-column"] {
-      flex: 0 0 auto !important;
-      width: min(var(--hark-chat-width, 960px), 100vw) !important;
-      max-width: none !important;
+      min-width: 0 !important;
       margin-left: auto !important;
       margin-right: auto !important;
     }
-    .jpeo2sh {
-      width: min(var(--hark-chat-width, 960px), 100vw) !important;
+    [data-testid="summary-reader"] [data-continuous-fill] {
+      clip-path: inset(0 round 24px) !important;
     }
     /* Composer / send box: recolour its rounded fill and 1px stroke. */
     html[data-hark-composer-bg] [data-composer-glass] [data-continuous-fill] {
@@ -240,15 +236,140 @@
     if (area === 'local' && changes[INTERFACE_KEY]) applyInterface(changes[INTERFACE_KEY].newValue);
   });
 
+  // Hark pins the message column inside a fixed-width layout stack, and the wrapper class names are
+  // hashed (they change between Hark releases), so a stylesheet selector is unreliable. Instead the
+  // stack is discovered at runtime: from a message bubble and from the composer, walk up until the
+  // ancestor that also contains the sidebar, and give that shared stack the requested width.
+  function setImportant(element, property, value) {
+    if (element.style.getPropertyValue(property) === value && element.style.getPropertyPriority(property) === 'important') return;
+    element.style.setProperty(property, value, 'important');
+  }
+
+  function probeRoots() {
+    const sidebar = document.querySelector('[data-testid="projects-column"]');
+    const outside = (node) => node && (!sidebar || !sidebar.contains(node));
+    const roots = [];
+    // Skip the bubble itself: its row is the layout node, the bubble keeps Hark's own alignment.
+    const bubble = document.querySelector('[data-testid="message-bubble"], [data-testid="summary-card"]');
+    if (bubble && bubble.parentElement && outside(bubble.parentElement)) roots.push(bubble.parentElement);
+    // The send box is sized on its own, so its chain starts above it (the glass keeps its width).
+    const glass = composeGlass();
+    const composer = glass
+      ? glass.parentElement
+      : document.querySelector('[data-testid="chat-input"]') ||
+        document.querySelector('textarea') ||
+        document.querySelector('[contenteditable="true"]');
+    if (outside(composer)) roots.push(composer);
+    return roots;
+  }
+
+  function composeGlass() {
+    return document.querySelector('[data-composer-glass]');
+  }
+
+  // The send box sits inside the widened column but usually wants a narrower width of its own.
+  // 0 means "follow the chat column width".
+  function applyComposerWidth(width, columnWidth) {
+    const glass = composeGlass();
+    if (!glass) return;
+    const target = width > 0 ? Math.min(width, columnWidth) : columnWidth;
+    setImportant(glass, 'width', Math.round(target) + 'px');
+    setImportant(glass, 'max-width', '100%');
+    setImportant(glass, 'margin-left', 'auto');
+    setImportant(glass, 'margin-right', 'auto');
+  }
+
+  function applyColumnWidth(px) {
+    const viewport = document.documentElement.clientWidth || window.innerWidth || 0;
+    if (!viewport) return;
+    const width = Math.round(Math.min(px, viewport));
+    const sidebar = document.querySelector('[data-testid="projects-column"]');
+    const targets = new Set();
+    let topmost = null;
+    for (const root of probeRoots()) {
+      let element = root;
+      for (let depth = 0; element && element !== document.body && element !== document.documentElement && depth < 24; depth += 1) {
+        // The stack stops right below the row that also holds the sidebar; never resize that row.
+        if (sidebar && element !== sidebar && element.contains(sidebar)) break;
+        if (element !== sidebar) {
+          targets.add(element);
+          topmost = element;
+        }
+        element = element.parentElement;
+      }
+    }
+    if (!targets.size || !topmost) return;
+    for (const element of targets) {
+      setImportant(element, 'width', width + 'px');
+      setImportant(element, 'max-width', 'none');
+      setImportant(element, 'min-width', '0');
+      setImportant(element, 'box-sizing', 'border-box');
+    }
+    // Only the outer node is centred; inner nodes are already as wide as their parent.
+    if (topmost !== document.body) {
+      setImportant(topmost, 'margin-left', 'auto');
+      setImportant(topmost, 'margin-right', 'auto');
+      // Never use flex-basis here: in a column flex parent it would mean 1200px of *height*.
+      const parentStyle = topmost.parentElement ? getComputedStyle(topmost.parentElement) : null;
+      const rowFlex = parentStyle && parentStyle.display.includes('flex') && (parentStyle.flexDirection || 'row').startsWith('row');
+      if (rowFlex) setImportant(topmost, 'flex', `0 0 ${width}px`);
+      else topmost.style.removeProperty('flex');
+    }
+    // Everything above the stack keeps its natural size, but must not cap it.
+    let ancestor = topmost.parentElement;
+    while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
+      setImportant(ancestor, 'max-width', 'none');
+      setImportant(ancestor, 'width', '100%');
+      ancestor = ancestor.parentElement;
+    }
+    applyComposerWidth(composerTarget, width);
+  }
+
   const LAYOUT_KEY = 'hark-switch.layout';
+  let chatTarget = 960;
+  let composerTarget = 0;
+  let lastChatWidth = 0;
+  let lastComposerWidth = 0;
+  // One compact line per width change so a failure is diagnosable from the console.
+  function reportColumn(px) {
+    setTimeout(() => {
+      const root = probeRoots()[0];
+      const chain = [];
+      let element = root;
+      for (let depth = 0; element && element !== document.body && depth < 10; depth += 1) {
+        const name = typeof element.className === 'string' ? element.className.trim().split(/\s+/).filter(Boolean).join('.') : '';
+        chain.push(`${element.tagName.toLowerCase()}${name ? '.' + name : ''}=${Math.round(element.getBoundingClientRect().width)}`);
+        element = element.parentElement;
+      }
+      const glass = composeGlass();
+      const card = document.querySelector('[data-testid="summary-reader"]');
+      const measured = [
+        glass ? `输入框 ${Math.round(glass.getBoundingClientRect().width)}px` : '',
+        card ? `卡片 ${Math.round(card.getBoundingClientRect().width)}px` : '',
+      ].filter(Boolean).join('，');
+      console.info(`[Hark 额度与壁纸] 目标 ${px}px，实际容器链：${chain.join(' < ')}${measured ? `；${measured}` : ''}`);
+    }, 800);
+  }
   function applyLayout(value) {
     const source = value && typeof value === 'object' ? value : {};
     const chatWidth = Math.min(1600, Math.max(480, Number(source.chatWidth) || 960));
     const cardWidth = Math.min(1600, Math.max(600, Number(source.cardWidth) || 960));
+    // 0 = the send box follows the chat column width.
+    const composerWidth = Math.min(1600, Math.max(0, Number(source.composerWidth) || 0));
+    chatTarget = chatWidth;
+    composerTarget = composerWidth;
     const root = document.documentElement;
     root.style.setProperty('--hark-chat-width', chatWidth + 'px');
     root.style.setProperty('--hark-card-width', cardWidth + 'px');
+    applyColumnWidth(chatWidth);
+    if (chatWidth !== lastChatWidth || composerWidth !== lastComposerWidth) {
+      lastChatWidth = chatWidth;
+      lastComposerWidth = composerWidth;
+      reportColumn(chatWidth);
+    }
   }
+  // Hark re-renders the stack on route changes and window resizes; re-apply whenever it may move.
+  window.addEventListener('resize', () => applyColumnWidth(chatTarget));
   chrome.storage.local.get(LAYOUT_KEY).then((stored) => applyLayout(stored[LAYOUT_KEY])).catch(() => applyLayout(undefined));
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes[LAYOUT_KEY]) applyLayout(changes[LAYOUT_KEY].newValue);
@@ -326,6 +447,7 @@
       if (isCodeBlock(element)) fix(element);
     });
     applyTextColors();
+    applyColumnWidth(chatTarget);
   }
 
   function schedule() {
