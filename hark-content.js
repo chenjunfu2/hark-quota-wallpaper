@@ -71,17 +71,14 @@
     /* The opened card is clipped by its reader container: Hark sizes [data-testid="summary-reader"]
        to ~720px and paints the rounded surface through a sibling [data-continuous-fill] whose
        clip-path is a fixed path for that 720px box. Resizing only the inner content div therefore
-       left the old 720px surface behind (the white margins). Widen the reader, and replace the
-       hard-coded path with a size-relative rounded inset so the surface follows. */
+       left the old 720px surface behind (the white margins). Widen the reader here; applyCardShape()
+       rebuilds the surface with a size-relative inset. */
     [data-testid="summary-reader"] {
       width: min(var(--hark-card-width, 960px), 92vw) !important;
       max-width: min(var(--hark-card-width, 960px), 92vw) !important;
       min-width: 0 !important;
       margin-left: auto !important;
       margin-right: auto !important;
-    }
-    [data-testid="summary-reader"] [data-continuous-fill] {
-      clip-path: inset(0 round 24px) !important;
     }
     /* Composer / send box: recolour its rounded fill and 1px stroke. */
     html[data-hark-composer-bg] [data-composer-glass] [data-continuous-fill] {
@@ -279,6 +276,26 @@
     setImportant(glass, 'margin-right', 'auto');
   }
 
+  // The reader paints its rounded surface with clip-path: path("M 36.688 0 …"), i.e. a path drawn
+  // for the old 720px box. Once the reader is wider the path no longer covers it, so the surface is
+  // rebuilt from the corner radius baked into that path (read once, before it is replaced) and made
+  // size-relative with inset(... round R).
+  let cardRadius = 0;
+  function applyCardShape() {
+    const fill = document.querySelector('[data-testid="summary-reader"] [data-continuous-fill]');
+    if (!fill) return;
+    if (!cardRadius) {
+      const style = fill.getAttribute('style') || '';
+      const match = /path\(\s*"?M\s+([\d.]+)/i.exec(style);
+      const parsed = match ? Number(match[1]) : NaN;
+      cardRadius = Number.isFinite(parsed) && parsed > 0 && parsed <= 120 ? parsed : 24;
+    }
+    const value = `inset(0 round ${cardRadius}px)`;
+    if (fill.style.getPropertyValue('clip-path') !== value || fill.style.getPropertyPriority('clip-path') !== 'important') {
+      fill.style.setProperty('clip-path', value, 'important');
+    }
+  }
+
   function applyColumnWidth(px) {
     const viewport = document.documentElement.clientWidth || window.innerWidth || 0;
     if (!viewport) return;
@@ -448,6 +465,7 @@
     });
     applyTextColors();
     applyColumnWidth(chatTarget);
+    applyCardShape();
   }
 
   function schedule() {
