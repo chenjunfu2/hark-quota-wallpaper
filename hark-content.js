@@ -342,12 +342,18 @@
     const list = document.querySelector('[data-testid="message-list"]');
     const sidebar = document.querySelector('[data-testid="projects-column"]');
     const input = document.querySelector('[data-testid="chat-input"]');
+    const pill = document.querySelector('[data-composer-pill]');
     const blocks = [];
     document.querySelectorAll('[data-continuous-fill]').forEach((fill) => {
       const block = fill.parentElement;
       if (!block || block === list || blocks.includes(block)) return;
+      // Only blocks inside the message list are messages. The send box paints its pill through the
+      // same layer, and its background wrapper is a *sibling* of the pill (so it does not contain the
+      // input); without this guard it was treated as a message block and its width followed the
+      // bubble percentage instead of the "输入框宽度" setting.
+      if (list && !list.contains(block)) return;
       if (sidebar && sidebar.contains(block)) return;
-      // The send box paints through the same layer; it has its own width setting.
+      if (pill && (block.contains(pill) || (block.parentElement && block.parentElement.contains(pill)))) return;
       if (input && block.contains(input)) return;
       // The opened card is sized by its reader container instead.
       if (block.getAttribute('data-testid') === 'summary-reader') return;
