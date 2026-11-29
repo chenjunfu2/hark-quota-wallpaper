@@ -16,10 +16,11 @@
     card: { color: '#1e293b', alpha: 0.75, text: '' },
     cardPreview: { color: '#1e293b', alpha: 0, text: '' },
     cardClosed: { color: '#1e293b', alpha: 0, text: '' },
+    composer: { color: '#1e293b', alpha: 0, text: '', border: '' },
   };
   // Hark marks the user's own message rows with this class; assistant rows lack it.
   const USER_ROW_SELECTOR = '._1rkfhlb7';
-  const BUBBLE_KEYS = new Set(['bubbleUser', 'bubbleAssistant', 'cardPreview', 'cardClosed']);
+  const BUBBLE_KEYS = new Set(['bubbleUser', 'bubbleAssistant', 'cardPreview', 'cardClosed', 'composer']);
 
   // Injected late (after Hark's own stylesheets) so same-specificity !important rules win.
   // Hark hides scrollbars globally, which made overflowing code look cropped.
@@ -38,6 +39,9 @@
       --hark-cardPreview-text: inherit;
       --hark-cardClosed-bg: rgba(30, 41, 59, 0);
       --hark-cardClosed-text: inherit;
+      --hark-composer-bg: rgba(30, 41, 59, 0);
+      --hark-composer-text: inherit;
+      --hark-composer-border: inherit;
     }
     pre, [class*="whitespace-pre"] {
       overflow-x: auto !important;
@@ -55,14 +59,45 @@
     pre::-webkit-scrollbar-track, [class*="whitespace-pre"]::-webkit-scrollbar-track {
       background: transparent !important;
     }
-    /* Card width only; never the layout wrappers. */
+    /* Card width only; never the layout wrappers. Always centred. */
     :is(._1v8i1ba8, ._1v8i1baa) {
       max-width: min(840px, 92vw) !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
       background: var(--hark-card-bg) !important;
       color: var(--hark-card-text) !important;
     }
     html[data-hark-project] :is(._1v8i1ba8, ._1v8i1baa) {
-      max-width: min(960px, 92vw) !important;
+      max-width: min(var(--hark-card-width, 960px), 92vw) !important;
+    }
+    /* Chat column: Hark pins the column and composer to 768px through wrapper widths, so release
+       those first, then size the column itself and let the parent centre it. */
+    div:has([data-testid="chat-column"]) {
+      max-width: none !important;
+    }
+    [data-testid="chat-column"] {
+      flex: 0 0 auto !important;
+      width: min(var(--hark-chat-width, 960px), 100%) !important;
+      max-width: none !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
+    }
+    .jpeo2sh {
+      width: min(var(--hark-chat-width, 960px), 100%) !important;
+    }
+    /* Composer / send box: recolour its rounded fill and 1px stroke. */
+    html[data-hark-composer-bg] [data-composer-glass] [data-continuous-fill] {
+      background: var(--hark-composer-bg) !important;
+    }
+    html[data-hark-composer-border] [data-composer-glass] [data-continuous-stroke] {
+      background: var(--hark-composer-border) !important;
+    }
+    [data-testid="chat-input"] {
+      color: var(--hark-composer-text) !important;
+    }
+    [data-composer-placeholder] [class] {
+      color: var(--hark-composer-text) !important;
+      opacity: 0.6 !important;
     }
     [data-testid="projects-column"] {
       background: var(--hark-sidebar-bg) !important;
@@ -167,6 +202,7 @@
         alpha: Number.isFinite(Number(entry.alpha)) ? Math.min(1, Math.max(0, Number(entry.alpha))) : fallback.alpha,
         text: /^#[0-9a-f]{6}$/i.test(entry.text || '') ? entry.text : fallback.text,
       };
+      if (key === 'composer') result[key].border = /^#[0-9a-f]{6}$/i.test(entry.border || '') ? entry.border : '';
     }
     return result;
   }
@@ -186,12 +222,34 @@
       if (settings[key].text) root.style.setProperty(`--hark-${key}-text`, settings[key].text);
       else root.style.removeProperty(`--hark-${key}-text`);
     }
+    const composerBorder = settings.composer.border;
+    if (composerBorder) {
+      root.style.setProperty('--hark-composer-border', composerBorder);
+      root.setAttribute('data-hark-composer-border', '');
+    } else {
+      root.style.removeProperty('--hark-composer-border');
+      root.removeAttribute('data-hark-composer-border');
+    }
     scan();
   }
 
   chrome.storage.local.get(INTERFACE_KEY).then((stored) => applyInterface(stored[INTERFACE_KEY])).catch(() => applyInterface(undefined));
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes[INTERFACE_KEY]) applyInterface(changes[INTERFACE_KEY].newValue);
+  });
+
+  const LAYOUT_KEY = 'hark-switch.layout';
+  function applyLayout(value) {
+    const source = value && typeof value === 'object' ? value : {};
+    const chatWidth = Math.min(1600, Math.max(480, Number(source.chatWidth) || 960));
+    const cardWidth = Math.min(1600, Math.max(600, Number(source.cardWidth) || 960));
+    const root = document.documentElement;
+    root.style.setProperty('--hark-chat-width', chatWidth + 'px');
+    root.style.setProperty('--hark-card-width', cardWidth + 'px');
+  }
+  chrome.storage.local.get(LAYOUT_KEY).then((stored) => applyLayout(stored[LAYOUT_KEY])).catch(() => applyLayout(undefined));
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes[LAYOUT_KEY]) applyLayout(changes[LAYOUT_KEY].newValue);
   });
 
   // Hark animates its sky/background with the real clock. The MAIN-world observer hooks window.hark

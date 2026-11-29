@@ -159,14 +159,38 @@
         <input id="ui-card-text" type="color" value="#e2e8f0" aria-label="卡片文字颜色">
       </div>
       <div class="row">
-        <label for="ui-cardPreview-color">卡片（未打开）</label>
+        <label for="ui-cardPreview-color">卡片摘要</label>
         <input id="ui-cardPreview-color" type="color" value="#1e293b">
         <input id="ui-cardPreview-alpha" type="range" min="0" max="1" step="0.05" value="0">
         <output id="ui-cardPreview-alpha-value">0.00</output>
         <span class="muted small">字</span>
-        <input id="ui-cardPreview-text" type="color" value="#e2e8f0" aria-label="未打开卡片文字颜色">
+        <input id="ui-cardPreview-text" type="color" value="#e2e8f0" aria-label="卡片摘要文字颜色">
+      </div>
+      <div class="row">
+        <label for="ui-composer-color">发送区</label>
+        <input id="ui-composer-color" type="color" value="#1e293b">
+        <input id="ui-composer-alpha" type="range" min="0" max="1" step="0.05" value="0">
+        <output id="ui-composer-alpha-value">0.00</output>
+        <span class="muted small">字</span>
+        <input id="ui-composer-text" type="color" value="#e2e8f0" aria-label="发送区文字颜色">
+        <span class="muted small">边</span>
+        <input id="ui-composer-border" type="color" value="#475569" aria-label="发送区描边颜色">
       </div>
       <p class="muted small">透明度 0 为完全透明（壁纸透出），1 为不透明。</p>
+    </section>
+
+    <section class="card">
+      <h2>布局</h2>
+      <div class="row">
+        <label for="chat-width">聊天区宽度</label>
+        <input id="chat-width" type="number" min="480" max="1600" step="20" value="960">
+        <span class="muted small">px</span>
+      </div>
+      <div class="row">
+        <label for="card-width">打开卡片宽度</label>
+        <input id="card-width" type="number" min="600" max="1600" step="20" value="960">
+        <span class="muted small">px</span>
+      </div>
     </section>
 
     <section class="card">

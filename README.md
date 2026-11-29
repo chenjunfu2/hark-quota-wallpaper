@@ -113,7 +113,9 @@ slim/
 - `hark-content.css` / `hark-content.js`：代码块不换行、横向滚动，并显式绘制 8px 横向滚动条（Hark 全局隐藏了滚动条，否则超长代码看起来像被裁切）。
 - `hark-content.js` 在页面样式之后注入 `<style>`，同特异性 `!important` 才能压过站点样式：
   - 卡片宽度：列表页 840px，项目页（`/project/`）960px；只作用于卡片类 `._1v8i1ba8` / `._1v8i1baa`，**不碰两栏布局祖先**。
-  - 界面配色：**侧栏、侧栏对话、用户气泡、AI 气泡、卡片、卡片（未打开）** 六组，各自可设底色、透明度、文字颜色。侧栏对话作用于左侧项目列表项 `[data-project-id]`；“卡片”是打开后的详情卡片（`._1v8i1ba8`），“卡片（未打开）”是摘要卡片 `[data-testid="summary-card"]`（`data-artifact-card` / `aria-label="打开摘要"`），底色改它的 `data-continuous-fill` 圆角层。气泡底色同样直接改 `[data-continuous-fill]`；AI 规则用 `:not(._1rkfhlb7 *)` 排除用户行。文字颜色默认跟随 Hark，只有设置后才会内联覆盖，代码块保留高亮。侧栏字号 13px、条目高 30px（参考 DeepSeek），条目按钮用 flex + `align-items: center` 垂直居中（单行和多行都对齐）。
+  - 界面配色：**侧栏、侧栏对话、用户气泡、AI 气泡、卡片、卡片摘要**六组，各自可设底色、透明度、文字颜色。侧栏对话作用于左侧项目列表项 `[data-project-id]`；“卡片”是打开后的详情卡片（`._1v8i1ba8`），“卡片摘要”是摘要卡片 `[data-testid="summary-card"]`（`data-artifact-card` / `aria-label="打开摘要"`），底色改它的 `data-continuous-fill` 圆角层。气泡底色同样直接改 `[data-continuous-fill]`；AI 规则用 `:not(._1rkfhlb7 *)` 排除用户行。文字颜色默认跟随 Hark，只有设置后才会内联覆盖，代码块保留高亮。侧栏字号 13px、条目高 30px（参考 DeepSeek），条目按钮用 flex + `align-items: center` 垂直居中（单行和多行都对齐）。
+  - 布局：设置页可手动调**聊天区宽度**和**打开卡片宽度**（默认 960px），输入即保存（200ms 防抖），无需刷新页面。Hark 用 `width: min(768px, 100%)` 把聊天列和输入区钉死，本版会解除包含聊天列的祖先 `max-width`，聊天列改成 `flex: 0 0 auto` + 设定宽度并由父级 `justify-content: center` 居中；输入区 `.jpeo2sh` 同步跟随。
+  - 发送区：底色、透明度、文字色、描边色可单独设置。背景涂在 `[data-composer-glass] [data-continuous-fill]`，1px 描边涂在 `[data-continuous-stroke]`，外框保持 Hark 的圆角路径。
   - 页面：可勾选“固定天空时间”（默认开启），通过 hook `window.hark` 的 `setLive / setHour / setTimeFlow` 把背景固定在指定时刻，禁止昼夜自动变化。
 - 识别规则：`<pre>`、`whitespace-pre*` / `break-all` 类名、或计算样式已是保留换行的多行元素。全宽只作用在包含这些元素的 `div/article/section/main` 祖先上（最多 8 层），输入框和侧栏不受影响。
 

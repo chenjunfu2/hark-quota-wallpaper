@@ -10,6 +10,7 @@ const MODES = ['off', 'bing-daily', 'url', 'upload', 'rotate', 'color'];
 const INTERVALS = ['load', 'hour', 'day'];
 const INTERFACE_KEY = 'hark-switch.interface';
 const SKY_KEY = 'hark-switch.sky';
+const LAYOUT_KEY = 'hark-switch.layout';
 const UI_DEFAULTS = {
   sidebar: { color: '#0f172a', alpha: 0.55, text: '' },
   bubbleUser: { color: '#334155', alpha: 0, text: '' },
@@ -17,6 +18,7 @@ const UI_DEFAULTS = {
   card: { color: '#1e293b', alpha: 0.75, text: '' },
   cardPreview: { color: '#1e293b', alpha: 0, text: '' },
   cardClosed: { color: '#1e293b', alpha: 0, text: '' },
+  composer: { color: '#1e293b', alpha: 0, text: '' },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -484,6 +486,20 @@ function bindEvents() {
     });
   }
 
+  $('ui-composer-border').addEventListener('input', (event) => {
+    void saveInterface('composer', { border: event.target.value });
+  });
+
+  let layoutTimer = 0;
+  const saveLayoutSoon = (key, event) => {
+    const value = Number(event.target.value);
+    if (!Number.isFinite(value)) return;
+    clearTimeout(layoutTimer);
+    layoutTimer = setTimeout(() => void saveLayout({ [key]: value }), 200);
+  };
+  $('chat-width').addEventListener('input', (event) => saveLayoutSoon('chatWidth', event));
+  $('card-width').addEventListener('input', (event) => saveLayoutSoon('cardWidth', event));
+
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !(changes[WALLPAPER_KEY] || changes[UPLOAD_KEY])) return;
     void readWallpaper().then((next) => {
@@ -551,8 +567,29 @@ async function init() {
   bindEvents();
   await loadInterface();
   await loadSky();
+  await loadLayout();
   await loadQuota(false);
   await loadProjects(false);
+}
+
+function normalizeLayout(value) {
+  const source = value && typeof value === 'object' ? value : {};
+  return {
+    chatWidth: Math.min(1600, Math.max(480, Number(source.chatWidth) || 960)),
+    cardWidth: Math.min(1600, Math.max(600, Number(source.cardWidth) || 960)),
+  };
+}
+
+async function loadLayout() {
+  const stored = await chrome.storage.local.get(LAYOUT_KEY);
+  const settings = normalizeLayout(stored[LAYOUT_KEY]);
+  $('chat-width').value = String(settings.chatWidth);
+  $('card-width').value = String(settings.cardWidth);
+}
+
+async function saveLayout(patch) {
+  const stored = await chrome.storage.local.get(LAYOUT_KEY);
+  await chrome.storage.local.set({ [LAYOUT_KEY]: { ...normalizeLayout(stored[LAYOUT_KEY]), ...patch } });
 }
 
 function normalizeSky(value) {
@@ -588,6 +625,7 @@ function normalizeInterface(value) {
       alpha: Number.isFinite(Number(entry.alpha)) ? Math.min(1, Math.max(0, Number(entry.alpha))) : fallback.alpha,
       text: /^#[0-9a-f]{6}$/i.test(entry.text || '') ? entry.text : fallback.text,
     };
+    if (key === 'composer') result[key].border = /^#[0-9a-f]{6}$/i.test(entry.border || '') ? entry.border : '';
   }
   return result;
 }
@@ -598,6 +636,7 @@ async function loadInterface() {
   for (const key of Object.keys(UI_DEFAULTS)) {
     $(`ui-${key}-color`).value = settings[key].color;
     $(`ui-${key}-text`).value = settings[key].text || '#e2e8f0';
+    if (key === 'composer') $('ui-composer-border').value = settings[key].border || '#475569';
     $(`ui-${key}-alpha`).value = String(settings[key].alpha);
     $(`ui-${key}-alpha-value`).value = settings[key].alpha.toFixed(2);
   }
