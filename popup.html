@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hark 额度</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/hark-switch-16.png" alt="" width="20" height="20">
+    <strong>Hark 额度</strong>
+    <button id="open-options" class="link" type="button" title="打开设置">设置</button>
+  </header>
+  <p id="account" class="account">正在读取…</p>
+  <div id="meters" class="meters"></div>
+  <p id="meta" class="meta"></p>
+  <div class="actions">
+    <button id="refresh" class="btn" type="button">刷新额度</button>
+  </div>
+  <p class="hint">hark.com 页面右下角有额度悬浮窗；按 Alt+Q 可打开本窗口。</p>
+  <script src="popup.js"></script>
+</body>
+</html>

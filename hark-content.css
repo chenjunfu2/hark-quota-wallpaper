@@ -1,0 +1,37 @@
+/* First-paint attempt: keep code blocks on one line per source line.
+   Hark may override these with its own !important rules; hark-content.js re-applies the same
+   properties inline with !important, which outranks page styles. */
+pre,
+pre code,
+pre._10dfkk1o,
+pre._10dfkk1o code,
+[class*="whitespace-pre"],
+[class*="whitespace-pre"] * {
+  white-space: pre !important;
+  overflow-wrap: normal !important;
+  word-break: normal !important;
+}
+
+pre,
+[class*="whitespace-pre"] {
+  overflow-x: auto !important;
+  scrollbar-width: thin !important;
+  scrollbar-color: rgba(148, 163, 184, 0.55) transparent !important;
+}
+
+pre::-webkit-scrollbar,
+[class*="whitespace-pre"]::-webkit-scrollbar {
+  height: 8px !important;
+  display: block !important;
+}
+
+pre::-webkit-scrollbar-thumb,
+[class*="whitespace-pre"]::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.55) !important;
+  border-radius: 4px !important;
+}
+
+pre::-webkit-scrollbar-track,
+[class*="whitespace-pre"]::-webkit-scrollbar-track {
+  background: transparent !important;
+}

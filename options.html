@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hark 额度与壁纸</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <header class="top">
+    <img src="icons/hark-switch.svg" alt="" width="36" height="36">
+    <div class="top-text">
+      <h1>Hark 额度与壁纸</h1>
+      <p class="muted">只读查看当前账号。不切换账号、不保存密码、不自动续期、不自动过验证码。</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="card-head">
+        <h2>当前账号</h2>
+        <button id="refresh-quota" class="btn" type="button">刷新额度</button>
+      </div>
+      <p id="account-line" class="account">正在读取…</p>
+      <div id="quota-body" class="quota-body"></div>
+      <p id="quota-meta" class="muted small"></p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>项目</h2>
+        <button id="refresh-projects" class="btn" type="button">刷新项目</button>
+      </div>
+      <p id="projects-meta" class="muted small"></p>
+      <ul id="project-list" class="projects"></ul>
+    </section>
+
+    <section class="card">
+      <h2>壁纸</h2>
+      <div class="row">
+        <label for="mode">模式</label>
+        <select id="mode">
+          <option value="off">关闭</option>
+          <option value="bing-daily">必应每日</option>
+          <option value="url">自定义网址</option>
+          <option value="upload">本地上传</option>
+          <option value="color">纯色</option>
+          <option value="rotate">收藏轮播</option>
+        </select>
+      </div>
+
+      <div id="panel-bing" class="panel" hidden>
+        <p id="bing-title" class="muted small"></p>
+        <button id="bing-refresh" class="btn" type="button">立即获取今日壁纸</button>
+      </div>
+
+      <div id="panel-url" class="panel" hidden>
+        <div class="row">
+          <input id="url-input" type="url" placeholder="https://…/xxx.jpg" spellcheck="false">
+          <button id="url-apply" class="btn" type="button">应用</button>
+        </div>
+      </div>
+
+      <div id="panel-upload" class="panel" hidden>
+        <div class="row">
+          <input id="upload-input" type="file" accept="image/*">
+          <button id="upload-clear" class="btn ghost" type="button">清除已上传</button>
+        </div>
+        <p class="muted small">图片以 data URL 保存在本机扩展存储中，最大 15 MB。</p>
+      </div>
+
+      <div id="panel-color" class="panel" hidden>
+        <div class="row">
+          <label for="color-input">背景色</label>
+          <input id="color-input" type="color" value="#1a2332">
+          <span id="color-value" class="muted small">#1a2332</span>
+        </div>
+        <p class="muted small">纯色直接铺在 Hark 页面背后；调暗滑块会叠加一层黑色遮罩。</p>
+      </div>
+
+      <div id="panel-rotate" class="panel" hidden>
+        <div class="row">
+          <label for="interval">轮播间隔</label>
+          <select id="interval">
+            <option value="load">每次加载</option>
+            <option value="hour">每小时</option>
+            <option value="day">每天</option>
+          </select>
+          <span id="favorite-count" class="muted small"></span>
+        </div>
+        <div id="favorites" class="grid"></div>
+        <details class="wallhaven">
+          <summary>从 Wallhaven 添加图片</summary>
+          <div class="row">
+            <input id="wallhaven-query" type="search" placeholder="关键词（留空为榜单）" spellcheck="false">
+            <select id="wallhaven-sort">
+              <option value="toplist">热门</option>
+              <option value="date_added">最新</option>
+              <option value="random">随机</option>
+            </select>
+            <button id="wallhaven-search" class="btn" type="button">搜索</button>
+          </div>
+          <div id="wallhaven-results" class="grid"></div>
+        </details>
+      </div>
+
+      <div class="row sliders">
+        <label for="dim">调暗</label>
+        <input id="dim" type="range" min="0" max="0.7" step="0.05" value="0.25">
+        <output id="dim-value">0.25</output>
+        <label for="blur">模糊</label>
+        <input id="blur" type="range" min="0" max="20" step="1" value="0">
+        <output id="blur-value">0</output>
+      </div>
+      <p id="wallpaper-status" class="muted small"></p>
+    </section>
+
+        <section class="card">
+      <h2>界面配色</h2>
+      <p class="muted small">纯色或浅色壁纸下，Hark 的半透明面板会看不清。这里可以分别设置侧栏、侧栏对话、用户气泡、AI 气泡、卡片的底色、透明度、文字颜色。</p>
+      <div class="row">
+        <label for="ui-sidebar-color">侧栏</label>
+        <input id="ui-sidebar-color" type="color" value="#0f172a">
+        <input id="ui-sidebar-alpha" type="range" min="0" max="1" step="0.05" value="0.55">
+        <output id="ui-sidebar-alpha-value">0.55</output>
+        <span class="muted small">字</span>
+        <input id="ui-sidebar-text" type="color" value="#e2e8f0" aria-label="侧栏文字颜色">
+      </div>
+      <div class="row">
+        <label for="ui-cardClosed-color">侧栏对话</label>
+        <input id="ui-cardClosed-color" type="color" value="#1e293b">
+        <input id="ui-cardClosed-alpha" type="range" min="0" max="1" step="0.05" value="0">
+        <output id="ui-cardClosed-alpha-value">0.00</output>
+        <span class="muted small">字</span>
+        <input id="ui-cardClosed-text" type="color" value="#e2e8f0" aria-label="侧栏对话文字颜色">
+      </div>
+      <div class="row">
+        <label for="ui-bubbleUser-color">用户气泡</label>
+        <input id="ui-bubbleUser-color" type="color" value="#334155">
+        <input id="ui-bubbleUser-alpha" type="range" min="0" max="1" step="0.05" value="0">
+        <output id="ui-bubbleUser-alpha-value">0.00</output>
+        <span class="muted small">字</span>
+        <input id="ui-bubbleUser-text" type="color" value="#e2e8f0" aria-label="用户气泡文字颜色">
+      </div>
+      <div class="row">
+        <label for="ui-bubbleAssistant-color">AI 气泡</label>
+        <input id="ui-bubbleAssistant-color" type="color" value="#334155">
+        <input id="ui-bubbleAssistant-alpha" type="range" min="0" max="1" step="0.05" value="0">
+        <output id="ui-bubbleAssistant-alpha-value">0.00</output>
+        <span class="muted small">字</span>
+        <input id="ui-bubbleAssistant-text" type="color" value="#e2e8f0" aria-label="AI 气泡文字颜色">
+      </div>
+      <div class="row">
+        <label for="ui-card-color">卡片</label>
+        <input id="ui-card-color" type="color" value="#1e293b">
+        <input id="ui-card-alpha" type="range" min="0" max="1" step="0.05" value="0.75">
+        <output id="ui-card-alpha-value">0.75</output>
+        <span class="muted small">字</span>
+        <input id="ui-card-text" type="color" value="#e2e8f0" aria-label="卡片文字颜色">
+      </div>
+      <div class="row">
+        <label for="ui-cardPreview-color">卡片（未打开）</label>
+        <input id="ui-cardPreview-color" type="color" value="#1e293b">
+        <input id="ui-cardPreview-alpha" type="range" min="0" max="1" step="0.05" value="0">
+        <output id="ui-cardPreview-alpha-value">0.00</output>
+        <span class="muted small">字</span>
+        <input id="ui-cardPreview-text" type="color" value="#e2e8f0" aria-label="未打开卡片文字颜色">
+      </div>
+      <p class="muted small">透明度 0 为完全透明（壁纸透出），1 为不透明。</p>
+    </section>
+
+    <section class="card">
+      <h2>页面</h2>
+      <label class="check">
+        <input id="sky-fixed" type="checkbox" checked>
+        <span>固定天空时间（禁止昼夜自动变化）</span>
+      </label>
+      <div class="row">
+        <label for="sky-time">时间</label>
+        <input id="sky-time" type="time" value="12:00">
+        <span class="muted small">固定背景时刻，页面不会按真实时间切换昼夜。</span>
+      </div>
+    </section>
+
+    <section class="card about">
+      <h2>说明</h2>
+      <ul>
+        <li>只读取当前登录账号的额度与项目，不读写其他账号，不保存密码。</li>
+        <li>不修改任何发往 Hark 的请求内容（原版会改写创建项目的时区，本版已移除）。</li>
+        <li>权限只有 storage、cookies（仅用于判断账号是否发生变化）、tabs、alarms、unlimitedStorage。</li>
+        <li>数据只保存在本机 <code>chrome.storage.local</code>，不向任何第三方发送。</li>
+        <li>本页与 Hark 页面内的额度悬浮窗使用同一份缓存，刷新后两边同时更新。</li>
+      </ul>
+    </section>
+  </main>
+
+  <script src="options.js"></script>
+</body>
+</html>

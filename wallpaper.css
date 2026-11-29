@@ -1,0 +1,16 @@
+canvas[data-hark-switch-wallpaper-hide] { visibility: hidden !important; }
+#hark-switch-wallpaper {
+  position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden;
+}
+#hark-switch-wallpaper > .hark-switch-wallpaper-slide {
+  position: absolute; inset: 0;
+  background-position: center; background-size: cover; background-repeat: no-repeat;
+  transition: opacity 0.4s ease;
+}
+#hark-switch-wallpaper::after {
+  content: ''; position: absolute; inset: 0;
+  background: rgba(0, 0, 0, var(--hark-switch-wallpaper-dim, 0));
+}
+@media (prefers-reduced-motion: reduce) {
+  #hark-switch-wallpaper > .hark-switch-wallpaper-slide { transition: none; }
+}
