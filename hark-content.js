@@ -6,6 +6,7 @@
 // :has(pre)) pushes Hark's sidebar and message column out of place.
 (() => {
   const CODE_SELECTOR = 'pre, [class*="whitespace-pre"], [class*="break-all"]';
+  const MESSAGE_SELECTOR = '[data-testid="message-bubble"], [data-testid="summary-card"]';
   const INTERFACE_KEY = 'hark-switch.interface';
   const touched = new Map();
   const UI_DEFAULTS = {
@@ -315,18 +316,31 @@
     }
   }
 
-  // Bubbles and summary cards shrink to their content in Hark, so a percentage on them would resolve
-  // against that shrunken row and never grow. Give them an explicit width derived from the chat
-  // column instead; the row then shrink-wraps to it, which keeps Hark's own left/right alignment.
-  function applyMessageWidth(percent, columnWidth) {
+  // Bubbles and summary cards shrink to their content in Hark. A plain percentage on them would
+  // resolve against that shrunken row, and a fixed px width would overhang a row that stayed narrow
+  // (that overflowed the page and clipped the text). So the rows around each message are stretched to
+  // 100% of the (already widened) message list first, and only then does the bubble take its share.
+  function applyMessageWidth(percent, nodes) {
     const share = Math.min(100, Math.max(40, percent || 100));
-    const target = Math.round((columnWidth * share) / 100);
-    document.querySelectorAll('[data-testid="message-bubble"], [data-testid="summary-card"]').forEach((element) => {
-      // A summary card inside a bubble already inherits the bubble's width.
-      const nested = element.parentElement && element.parentElement.closest('[data-testid="message-bubble"]');
-      setImportant(element, 'width', nested ? '100%' : target + 'px');
+    document.querySelectorAll(MESSAGE_SELECTOR).forEach((element) => {
       setImportant(element, 'max-width', 'none');
       setImportant(element, 'box-sizing', 'border-box');
+      // A summary card inside a bubble already inherits the bubble's width.
+      const nested = element.parentElement && element.parentElement.closest('[data-testid="message-bubble"]');
+      if (nested) {
+        setImportant(element, 'width', '100%');
+        return;
+      }
+      let parent = element.parentElement;
+      for (let depth = 0; parent && depth < 6; depth += 1) {
+        // Never restyle the widened stack, and never a wrapper that is itself a message.
+        if (nodes.has(parent) || parent.matches(MESSAGE_SELECTOR)) break;
+        setImportant(parent, 'width', '100%');
+        setImportant(parent, 'max-width', 'none');
+        setImportant(parent, 'min-width', '0');
+        parent = parent.parentElement;
+      }
+      setImportant(element, 'width', share + '%');
     });
   }
 
@@ -350,6 +364,8 @@
       }
     }
     if (!targets.size || !topmost) return;
+    // Remember the stack so the per-message pass knows where the widened list begins.
+    layoutNodes = targets;
     for (const element of targets) {
       setImportant(element, 'width', width + 'px');
       setImportant(element, 'max-width', 'none');
@@ -374,13 +390,14 @@
       ancestor = ancestor.parentElement;
     }
     applyComposerWidth(composerTarget, width);
-    applyMessageWidth(messageTarget, width);
+    applyMessageWidth(messageTarget, layoutNodes);
   }
 
   const LAYOUT_KEY = 'hark-switch.layout';
   let chatTarget = 960;
   let composerTarget = 0;
   let messageTarget = 100;
+  let layoutNodes = new Set();
   let lastChatWidth = 0;
   let lastComposerWidth = 0;
   // One compact line per width change so a failure is diagnosable from the console.
