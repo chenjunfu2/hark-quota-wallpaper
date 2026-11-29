@@ -350,7 +350,7 @@
     return blocks;
   }
 
-  function applyMessageWidth(percent, columnWidth) {
+  function applyMessageWidth(percent) {
     const share = Math.min(100, Math.max(40, percent || 100));
     const list = document.querySelector('[data-testid="message-list"]');
     if (list) {
@@ -358,42 +358,28 @@
       setImportant(list, 'max-width', 'none');
       setImportant(list, 'min-width', '0');
     }
-    // The column carries inner padding (1020 column → 988 usable), so the bound is the message
-    // list's own width. Using the column width here made every block 32px too wide and clipped.
-    const listWidth = list ? list.getBoundingClientRect().width : 0;
-    const bound = listWidth > 0 && columnWidth > 0 ? Math.min(listWidth, columnWidth) : listWidth || columnWidth || 0;
     const items = [];
     for (const block of messageBlocks()) {
       setImportant(block, 'max-width', 'none');
       setImportant(block, 'box-sizing', 'border-box');
-      let parent = block.parentElement;
-      for (let depth = 0; parent && parent !== list && depth < 6; depth += 1) {
-        setImportant(parent, 'width', '100%');
-        setImportant(parent, 'max-width', 'none');
-        setImportant(parent, 'min-width', '0');
-        parent = parent.parentElement;
+      // Fill every wrapper between the block and the message list. No depth cap: a single wrapper
+      // left at its natural width caps the whole chain (Hark pads one of them by 128px per side).
+      let node = block.parentElement;
+      while (node && node !== list) {
+        setImportant(node, 'width', '100%');
+        setImportant(node, 'max-width', 'none');
+        setImportant(node, 'min-width', '0');
+        node = node.parentElement;
       }
       if (block.parentElement) items.push({ block, host: block.parentElement });
     }
     if (!items.length) return;
-    // Measure first, write second: a percentage would resolve against a row that is still
-    // shrink-wrapped around the text, which is what kept the bubbles at their old size.
+    // Measure every host after the stretch, then write once. The host is already 100% of its own
+    // parent, so its measured width is the real usable width (column 1020 → usable 764/988).
+    // Deriving the width from the column instead overhung the container and clipped the right edge.
     const hosts = new Set(items.map((item) => item.host));
     const widths = new Map();
     for (const host of hosts) widths.set(host, host.getBoundingClientRect().width);
-    for (const host of hosts) {
-      const measured = widths.get(host);
-      if (!bound || !measured || measured >= bound - 24) continue;
-      // The row refused to stretch (inline/fit-content ancestor): pin it, then trust what it
-      // actually became instead of assuming the bound, so nothing can overhang and clip.
-      const grandparent = host.parentElement ? getComputedStyle(host.parentElement) : null;
-      if (grandparent && grandparent.display.includes('flex') && (grandparent.flexDirection || 'row').startsWith('row')) {
-        setImportant(host, 'flex', `0 0 ${bound}px`);
-      }
-      setImportant(host, 'width', bound + 'px');
-      const after = host.getBoundingClientRect().width;
-      widths.set(host, after ? Math.min(after, bound) : measured);
-    }
     for (const { block, host } of items) {
       const available = widths.get(host) || 0;
       if (!available) continue;
@@ -451,7 +437,7 @@
       ancestor = ancestor.parentElement;
     }
     applyComposerWidth(composerTarget, width);
-    applyMessageWidth(messageTarget, width);
+    applyMessageWidth(messageTarget);
   }
 
   const LAYOUT_KEY = 'hark-switch.layout';
