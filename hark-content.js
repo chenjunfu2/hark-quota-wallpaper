@@ -42,7 +42,6 @@
       --hark-composer-bg: rgba(30, 41, 59, 0);
       --hark-composer-text: inherit;
       --hark-composer-border: inherit;
-      --hark-message-width: 100%;
     }
     pre, [class*="whitespace-pre"] {
       overflow-x: auto !important;
@@ -106,9 +105,6 @@
       color: var(--hark-bubbleAssistant-text) !important;
       border-radius: 18px !important;
       overflow: hidden !important;
-      width: 100% !important;
-      /* Hark caps bubbles at its own px width, so without this they stop growing with the column. */
-      max-width: var(--hark-message-width, 100%) !important;
     }
     [data-testid="message-bubble"] :is(p, li, h1, h2, h3, h4, strong, em, a) {
       color: var(--hark-bubbleAssistant-text) !important;
@@ -135,8 +131,6 @@
     }
     [data-testid="summary-card"] {
       color: var(--hark-cardPreview-text) !important;
-      width: 100% !important;
-      max-width: var(--hark-message-width, 100%) !important;
     }
     [data-testid="summary-card"] :is(p, span, h1, h2, h3, h4, strong, em, a) {
       color: var(--hark-cardPreview-text) !important;
@@ -321,6 +315,21 @@
     }
   }
 
+  // Bubbles and summary cards shrink to their content in Hark, so a percentage on them would resolve
+  // against that shrunken row and never grow. Give them an explicit width derived from the chat
+  // column instead; the row then shrink-wraps to it, which keeps Hark's own left/right alignment.
+  function applyMessageWidth(percent, columnWidth) {
+    const share = Math.min(100, Math.max(40, percent || 100));
+    const target = Math.round((columnWidth * share) / 100);
+    document.querySelectorAll('[data-testid="message-bubble"], [data-testid="summary-card"]').forEach((element) => {
+      // A summary card inside a bubble already inherits the bubble's width.
+      const nested = element.parentElement && element.parentElement.closest('[data-testid="message-bubble"]');
+      setImportant(element, 'width', nested ? '100%' : target + 'px');
+      setImportant(element, 'max-width', 'none');
+      setImportant(element, 'box-sizing', 'border-box');
+    });
+  }
+
   function applyColumnWidth(px) {
     const viewport = document.documentElement.clientWidth || window.innerWidth || 0;
     if (!viewport) return;
@@ -365,11 +374,13 @@
       ancestor = ancestor.parentElement;
     }
     applyComposerWidth(composerTarget, width);
+    applyMessageWidth(messageTarget, width);
   }
 
   const LAYOUT_KEY = 'hark-switch.layout';
   let chatTarget = 960;
   let composerTarget = 0;
+  let messageTarget = 100;
   let lastChatWidth = 0;
   let lastComposerWidth = 0;
   // One compact line per width change so a failure is diagnosable from the console.
@@ -402,10 +413,10 @@
     const messageWidth = Math.min(100, Math.max(40, Number(source.messageWidth) || 100));
     chatTarget = chatWidth;
     composerTarget = composerWidth;
+    messageTarget = messageWidth;
     const root = document.documentElement;
     root.style.setProperty('--hark-chat-width', chatWidth + 'px');
     root.style.setProperty('--hark-card-width', cardWidth + 'px');
-    root.style.setProperty('--hark-message-width', messageWidth + '%');
     applyColumnWidth(chatWidth);
     if (chatWidth !== lastChatWidth || composerWidth !== lastComposerWidth) {
       lastChatWidth = chatWidth;

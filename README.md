@@ -115,7 +115,7 @@ slim/
   - 卡片宽度：真正限制卡片的是外层容器 `[data-testid="summary-reader"]`（Hark 固定 ~720px），它用同级的 `[data-continuous-fill]` + 固定 `clip-path: path(...)` 画圆角面。只改内层 `._1v8i1ba8` 会出现“改大无效、改小一圈白边”。现在直接把 reader 的 `width` / `max-width` 设成“打开卡片宽度”（上限 92vw），把 fill 的 `clip-path` 换成随尺寸走的 `inset(0 round 24px)`，内层 `._1v8i1ba8` 用 `width: 100%`，白边随之消失。
   - 界面配色：**侧栏、侧栏对话、用户气泡、AI 气泡、卡片、卡片摘要**六组，各自可设底色、透明度、文字颜色。侧栏对话作用于左侧项目列表项 `[data-project-id]`；“卡片”是打开后的详情卡片（`._1v8i1ba8`），“卡片摘要”是摘要卡片 `[data-testid="summary-card"]`（`data-artifact-card` / `aria-label="打开摘要"`），底色改它的 `data-continuous-fill` 圆角层。气泡底色同样直接改 `[data-continuous-fill]`；AI 规则用 `:not(._1rkfhlb7 *)` 排除用户行。文字颜色默认跟随 Hark，只有设置后才会内联覆盖，代码块保留高亮。侧栏字号 13px、条目高 30px（参考 DeepSeek），条目按钮用 flex + `align-items: center` 垂直居中（单行和多行都对齐）。
   - 布局：设置页可手动调**聊天区宽度**、**打开卡片宽度**、**输入框宽度**、**气泡/摘要宽度**（默认 960 / 960 / 0 / 100%，输入框 0 表示跟随聊天区宽度，百分比相对聊天区宽度），输入即保存（200ms 防抖），无需刷新页面。聊天列宽度**不用样式表选择器**：Hark 的布局类名是 hash（`_160s5a30` 这类）且会随版本变，此前按 `[data-testid="chat-column"]` 写的规则一条都没匹配上。现在改为运行时发现——从第一条消息气泡的父级和输入框上方分别向上走，直到“同时包含侧栏的那个祖先”为止，这条链就是聊天列布局栈，把每层 `width` 内联成目标值（`!important`），最外层 `margin-inline: auto` 居中（父级是横向 flex 时才补 `flex: 0 0 <宽度>`，纵向 flex 下 flex-basis 会变成高度，所以跳过），再往上的祖先只放开 `max-width` 并设 `width: 100%`。输入框自己不在栈里：栈从 `[data-composer-glass]` 的**父级**开始算，真正设宽的是“同时含按钮、且不含消息气泡的那个祖先行”，玻璃框改成 `width: 100%` 跟随——只改玻璃框会让占位文字和 +/麦克风按钮留在原地。导航/改窗口大小后由 MutationObserver 与 resize 重跑。目标值超过窗口宽度时自动夹到窗口宽。
-  - 气泡/摘要宽度：`--hark-message-width`（百分比）作为 `[data-testid="message-bubble"]` 与 `[data-testid="summary-card"]` 的 `max-width`，并配 `width: 100%`，所以它们随聊天区一起变宽；**只改宽度**，字号和行高不动，高度仍由内容换行决定。默认 100% 时 Hark 自带的固定 px 上限会被压掉。
+  - 气泡/摘要宽度：气泡和摘要卡在 Hark 里是**内容收缩**（fit-content）的，所以给它们写百分比只会相对那条收缩后的行，永远是“内容的宽度”。现在 `applyMessageWidth()` 按 `聊天区实际宽度 × 百分比` 算出像素值，直接内联到 `[data-testid="message-bubble"]` 与 `[data-testid="summary-card"]`（并 `max-width: none` 掉 Hark 自带的 px 上限）；行本身收缩包裹气泡，所以 Hark 原来的左右对齐不变。100% 即铺满聊天区（红框那种宽度），调小则按比例留白。**只改宽度**，字号、行高不动，高度仍由内容换行决定；摘要卡嵌在气泡里时用 `100%` 跟随气泡，避免百分比被重复乘一次。
   - 发送区：底色、透明度、文字色、描边色可单独设置。背景涂在 `[data-composer-glass] [data-continuous-fill]`，1px 描边涂在 `[data-continuous-stroke]`，外框保持 Hark 的圆角路径。
   - 页面：可勾选“固定天空时间”（默认开启），通过 hook `window.hark` 的 `setLive / setHour / setTimeFlow` 把背景固定在指定时刻，禁止昼夜自动变化。
 - 识别规则：`<pre>`、`whitespace-pre*` / `break-all` 类名、或计算样式已是保留换行的多行元素；对它们及其内部 `code/span` 写 `white-space: pre` + `overflow-x: auto`。输入框和侧栏不受影响。
@@ -130,7 +130,7 @@ slim/
 - 后台 mock `chrome` + mock `fetch` 冒烟通过（10 项）：加载、悬浮窗强制刷新、非活动标签不发请求、设置页/弹窗额度读取、项目缓存与刷新、非法来源拒绝、越权消息拒绝、`Alt+Q`、必应每日壁纸缓存。
 - 悬浮窗冒烟通过（含内容修复）：挂载与结构、首查、observer 投影转发、`reply` 活动上报、陈旧事件丢弃、可见性广播、`Alt+Q` 与裸 `Q` 的区分、折叠按钮不被拖拽吞掉、代码块写入内联 `!important`。
 - 壁纸 mock 冒烟通过：纯色模式铺 `backgroundColor` 且不加载图片；切回“关闭”时移除壁纸层。
-- 内容修复冒烟通过：代码块写入内联 `!important`；宽度改为运行时发现式，mock DOM 下 25 项断言通过（消息行/列表/包装栈/主区/输入行全部撑到目标宽度、发送框改为跟随输入行、侧栏与侧栏所在行不动、最外层居中、纵向 flex 父级不写 flex-basis、输入框独立宽度且不超过聊天区、打开卡片圆角面按原半径重建、超过窗口宽度自动夹取）；项目页标记 `data-hark-project`；侧栏/卡片底色与文字色变量写入 `<html>`；用户/AI 气泡默认透明且分别有独立变量。
+- 内容修复冒烟通过：代码块写入内联 `!important`；宽度改为运行时发现式，mock DOM 下 30 项断言通过（消息行/列表/包装栈/主区/输入行全部撑到目标宽度、发送框改为跟随输入行、侧栏与侧栏所在行不动、最外层居中、纵向 flex 父级不写 flex-basis、输入框独立宽度且不超过聊天区、气泡按百分比取像素宽度且夹取聊天区实际宽度、嵌套摘要卡跟随气泡、打开卡片圆角面按原半径重建）；项目页标记 `data-hark-project`；侧栏/卡片底色与文字色变量写入 `<html>`；用户/AI 气泡默认透明且分别有独立变量。
 - 内容脚本在改动宽度时会向控制台打一行 `[Hark 额度与壁纸] 目标 1200px，实际容器链：…`，方便确认到底是哪一层没撑开。
 - 真实 Chrome headless 加载未能在本机沙箱完成（Chrome 启动被拒绝访问、调试端口不可达），需在本机浏览器里做一次最终验收。
 
