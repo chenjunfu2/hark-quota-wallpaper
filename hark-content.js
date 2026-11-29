@@ -277,31 +277,46 @@
     return null;
   }
 
-  // Sizes the send box. The pill ring ([data-composer-glass]) may be absent, in which case the input
-  // itself anchors the row; the row is the first ancestor that holds the buttons and no message.
-  // 0 means "follow the chat column width".
+  // Sizes the send box. Everything between the box and the chat column is anchored to 100% first, so
+  // the column's inner padding is respected; then the element that wraps *both* the painted pill and
+  // its content is narrowed. Forcing the column width on the composer's ancestors made the pill box
+  // wider than the background Hark paints, which pushed the +/mic buttons outside the pill.
   function applyComposerWidth(width, columnWidth) {
-    const glass = composeGlass();
-    const input = chatInput();
-    const anchor = glass || input;
+    const pill = document.querySelector('[data-composer-pill]');
+    const anchor = composeGlass() || pill || chatInput();
     if (!anchor) return;
-    const target = Math.round(width > 0 ? Math.min(width, columnWidth) : columnWidth);
-    const row = composerRow(anchor);
-    const host = row || anchor;
+    const column = document.querySelector('[data-testid="chat-column"]');
+    let node = anchor;
+    for (let depth = 0; node && node !== column && node !== document.body && node !== document.documentElement && depth < 12; depth += 1) {
+      setImportant(node, 'width', '100%');
+      setImportant(node, 'max-width', 'none');
+      setImportant(node, 'min-width', '0');
+      node = node.parentElement;
+    }
+    // The wrapper of the pill holds the painted background and the pill content side by side.
+    const fromPill = pill && pill.parentElement && pill.parentElement !== document.body ? pill.parentElement : null;
+    const host = fromPill || composerRow(anchor) || anchor.parentElement;
+    if (!host) return;
+    setImportant(host, 'width', '100%');
+    setImportant(host, 'max-width', 'none');
+    setImportant(host, 'min-width', '0');
+    host.style.removeProperty('margin-left');
+    host.style.removeProperty('margin-right');
+    host.style.removeProperty('flex');
+    if (!width) return;
+    const available = Math.round(host.getBoundingClientRect().width);
+    if (!available) return;
+    const target = Math.max(240, Math.min(width, available, columnWidth || width));
+    if (target >= available) return;
     setImportant(host, 'width', target + 'px');
-    setImportant(host, 'max-width', '100%');
     setImportant(host, 'margin-left', 'auto');
     setImportant(host, 'margin-right', 'auto');
-    // A flex-grow row would ignore `width`; the basis is what decides its size.
-    const parent = host.parentElement ? getComputedStyle(host.parentElement) : null;
-    if (parent && parent.display.includes('flex') && (parent.flexDirection || 'row').startsWith('row')) {
-      setImportant(host, 'flex', `0 0 ${target}px`);
+    if (host.parentElement) {
+      const parent = getComputedStyle(host.parentElement);
+      if (parent.display.includes('flex') && (parent.flexDirection || 'row').startsWith('row')) {
+        setImportant(host, 'flex', `0 0 ${target}px`);
+      }
     }
-    if (!glass || !row) return;
-    // The ring now follows the row instead of dictating it.
-    setImportant(glass, 'width', '100%');
-    glass.style.removeProperty('margin-left');
-    glass.style.removeProperty('margin-right');
   }
 
   // Rounded surfaces are painted by [data-continuous-fill] with clip-path: path(...). Hark measures
