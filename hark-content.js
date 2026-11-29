@@ -71,7 +71,7 @@
     /* The opened card is clipped by its reader container: Hark sizes [data-testid="summary-reader"]
        to ~720px and paints the rounded surface through a sibling [data-continuous-fill] whose
        clip-path is a fixed path for that 720px box. Resizing only the inner content div therefore
-       left the old 720px surface behind (the white margins). Widen the reader here; applyCardShape()
+       left the old 720px surface behind (the white margins). Widen the reader here; applyFillShapes()
        rebuilds the surface with a size-relative inset. */
     [data-testid="summary-reader"] {
       width: min(var(--hark-card-width, 960px), 92vw) !important;
@@ -303,23 +303,47 @@
     glass.style.removeProperty('margin-right');
   }
 
-  // The reader paints its rounded surface with clip-path: path("M 36.688 0 …"), i.e. a path drawn
-  // for the old 720px box. Once the reader is wider the path no longer covers it, so the surface is
-  // rebuilt from the corner radius baked into that path (read once, before it is replaced) and made
-  // size-relative with inset(... round R).
-  let cardRadius = 0;
-  function applyCardShape() {
-    const fill = document.querySelector('[data-testid="summary-reader"] [data-continuous-fill]');
-    if (!fill) return;
-    if (!cardRadius) {
-      const style = fill.getAttribute('style') || '';
-      const match = /path\(\s*"?M\s+([\d.]+)/i.exec(style);
-      const parsed = match ? Number(match[1]) : NaN;
-      cardRadius = Number.isFinite(parsed) && parsed > 0 && parsed <= 120 ? parsed : 24;
+  // Every rounded surface is painted by [data-continuous-fill] with clip-path: path("M 36.688 0 …"),
+  // i.e. a path drawn for the box size at generation time. Hark does not always regenerate it when
+  // the width changes through CSS, so the paint stays at the old size while the text reflows to the
+  // new one (the "text wider than its bubble" look). The path's first coordinate is the corner
+  // radius, so it is read once and reused to build a size-relative inset instead.
+  let shapeRadius = 0;
+  function fillRadius(fill) {
+    const style = fill.getAttribute('style') || '';
+    const match = /path\(\s*"?M\s+([\d.]+)/i.exec(style);
+    const parsed = match ? Number(match[1]) : NaN;
+    return Number.isFinite(parsed) && parsed > 0 && parsed <= 120 ? parsed : 0;
+  }
+
+  function applyFillShapes() {
+    const fills = [];
+    const reader = document.querySelector('[data-testid="summary-reader"] [data-continuous-fill]');
+    if (reader) fills.push(reader);
+    for (const block of messageBlocks()) {
+      for (const child of block.children) {
+        if (child.getAttribute('data-continuous-fill') !== null) {
+          fills.push(child);
+          break;
+        }
+      }
     }
-    const value = `inset(0 round ${cardRadius}px)`;
-    if (fill.style.getPropertyValue('clip-path') !== value || fill.style.getPropertyPriority('clip-path') !== 'important') {
-      fill.style.setProperty('clip-path', value, 'important');
+    if (!fills.length) return;
+    if (!shapeRadius) {
+      for (const fill of fills) {
+        const radius = fillRadius(fill);
+        if (radius) {
+          shapeRadius = radius;
+          break;
+        }
+      }
+      if (!shapeRadius) shapeRadius = 24;
+    }
+    const value = `inset(0 round ${shapeRadius}px)`;
+    for (const fill of fills) {
+      if (fill.style.getPropertyValue('clip-path') !== value || fill.style.getPropertyPriority('clip-path') !== 'important') {
+        fill.style.setProperty('clip-path', value, 'important');
+      }
     }
   }
 
@@ -596,7 +620,7 @@
     });
     applyTextColors();
     applyColumnWidth(chatTarget);
-    applyCardShape();
+    applyFillShapes();
   }
 
   function schedule() {
