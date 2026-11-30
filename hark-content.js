@@ -129,6 +129,10 @@
     [data-testid="projects-column"] :is(div, span, button, p, a) {
       color: var(--hark-sidebar-text) !important;
     }
+    /* Which side a bubble sits on is decided at runtime (align-self: flex-end = yours) and written
+       as data-hark-role, because the hashed row classes that used to be used for this are layout
+       utilities and move between releases -- that is what made user messages take the assistant
+       palette. */
     [data-testid="message-bubble"] {
       color: var(--hark-bubbleAssistant-text) !important;
       border-radius: 18px !important;
@@ -140,17 +144,17 @@
     [data-testid="message-bubble"] [data-testid="message-text"] > span {
       color: var(--hark-bubbleAssistant-text) !important;
     }
-    ._1rkfhlb7 [data-testid="message-bubble"],
-    ._1rkfhlb7 [data-testid="message-bubble"] :is(p, li, h1, h2, h3, h4, strong, em, a),
-    ._1rkfhlb7 [data-testid="message-bubble"] [data-testid="message-text"] > span {
+    [data-testid="message-bubble"][data-hark-role="user"],
+    [data-testid="message-bubble"][data-hark-role="user"] :is(p, li, h1, h2, h3, h4, strong, em, a),
+    [data-testid="message-bubble"][data-hark-role="user"] [data-testid="message-text"] > span {
       color: var(--hark-bubbleUser-text) !important;
     }
     /* Bubbles paint their own rounded surface through [data-continuous-fill]; recolour that layer
-       directly. Assistant rule excludes the user's own row so the two palettes stay independent. */
-    html[data-hark-bubbleAssistant-bg] [data-testid="message-bubble"]:not(._1rkfhlb7 *) [data-continuous-fill] {
+       directly. Assistant rule excludes the user's own bubble so the two palettes stay independent. */
+    html[data-hark-bubbleAssistant-bg] [data-testid="message-bubble"]:not([data-hark-role="user"]) [data-continuous-fill] {
       background: var(--hark-bubbleAssistant-bg) !important;
     }
-    html[data-hark-bubbleUser-bg] ._1rkfhlb7 [data-testid="message-bubble"] [data-continuous-fill] {
+    html[data-hark-bubbleUser-bg] [data-testid="message-bubble"][data-hark-role="user"] [data-continuous-fill] {
       background: var(--hark-bubbleUser-bg) !important;
     }
     /* Closed summary cards ("打开摘要" preview) are separate from the opened detail card. */
@@ -399,6 +403,10 @@
     const column = document.querySelector('[data-testid="chat-column"]');
     let node = anchor;
     for (let depth = 0; node && node !== column && node !== document.body && node !== document.documentElement && depth < 12; depth += 1) {
+      // Stop below the row that also holds the chat column: that row is sized by applyColumnWidth,
+      // and stamping width:100% on it undid the column width (the send box is a sibling of the
+      // column, not a descendant, so this walk used to run all the way up the page).
+      if (column && node !== column && node.contains(column)) break;
       setImportant(node, 'width', '100%');
       setImportant(node, 'max-width', 'none');
       setImportant(node, 'min-width', '0');
@@ -580,14 +588,44 @@
     }
     // Everything above the stack keeps its natural size, but must not cap it.
     let ancestor = topmost.parentElement;
+    const ancestors = [];
     while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
       setImportant(ancestor, 'max-width', 'none');
       setImportant(ancestor, 'width', '100%');
+      ancestors.push(ancestor);
       ancestor = ancestor.parentElement;
     }
+    rememberColumnNodes(targets, ancestors, topmost);
     applyComposerWidth(composerTarget, width);
     applyMessageWidth(messageTarget);
   }
+
+  // Hark re-renders and reuses these nodes across conversations, so a node that was part of the
+  // column chain a moment ago can end up elsewhere (or nowhere). Its inline width would then cap
+  // some other branch -- which is how a conversation that was never opened could come up already
+  // wide. Every node touched is remembered and stripped again as soon as it drops out.
+  let columnNodes = [];
+  let columnTop = null;
+  function rememberColumnNodes(targets, ancestors, topmost) {
+    const live = new Set([...targets, ...ancestors]);
+    for (const node of columnNodes) {
+      if (live.has(node)) continue;
+      for (const property of ['width', 'max-width', 'min-width', 'box-sizing', 'margin-left', 'margin-right', 'flex']) {
+        node.style.removeProperty(property);
+      }
+    }
+    columnNodes = [...live];
+    columnTop = topmost;
+  }
+
+  // React (and framer-motion's whole-attribute rewrites) can drop the inline widths at any time, and
+  // nothing would re-apply them until the next mutation. A cheap check keeps the column honest.
+  setInterval(() => {
+    if (!columnTop || !columnTop.isConnected || !chatTarget) return;
+    const viewport = document.documentElement.clientWidth || window.innerWidth || 0;
+    const want = Math.round(Math.min(chatTarget, viewport));
+    if (Math.abs(columnTop.getBoundingClientRect().width - want) > 2) applyColumnWidth(chatTarget);
+  }, 700);
 
   const LAYOUT_KEY = 'hark-switch.layout';
   let chatTarget = 960;
@@ -823,15 +861,27 @@
   let timer = 0;
   let currentInterface = null;
 
+  // Hark does not expose a role attribute, and the row classes that look like one (._1rkfhlb7 and
+  // friends) are layout utilities that ended up on both sides. What it does encode is the side: the
+  // user's text block is aligned to the end of its flex row, the assistant's to the start. That
+  // survives class renames, and when the alignment cannot be read (a block that was stretched to
+  // full width reports the same value on both sides) the position inside the list decides.
   function applyTextColors() {
-    if (!currentInterface) return;
-    const assistant = currentInterface.bubbleAssistant.text;
-    const user = currentInterface.bubbleUser.text;
-    document.querySelectorAll('[data-testid="message-bubble"] :is(p, li, h1, h2, h3, h4, strong, em, a), [data-testid="message-bubble"] [data-testid="message-text"] > span').forEach((element) => {
-      const color = element.closest('._1rkfhlb7') ? user : assistant;
-      if (color) element.style.setProperty('color', color, 'important');
-      else element.style.removeProperty('color');
-    });
+    const list = document.querySelector('[data-testid="message-list"]');
+    const listRect = list ? list.getBoundingClientRect() : null;
+    for (const bubble of document.querySelectorAll('[data-testid="message-bubble"]')) {
+      const text = bubble.querySelector('[data-testid="message-text"]') || bubble;
+      const align = getComputedStyle(text).alignSelf;
+      let role = align === 'flex-end' ? 'user' : align === 'flex-start' ? 'assistant' : null;
+      if (!role && listRect) {
+        const rect = bubble.getBoundingClientRect();
+        if (rect.width > 0 && rect.width < listRect.width - 24) {
+          role = rect.left - listRect.left > listRect.right - rect.right ? 'user' : 'assistant';
+        }
+      }
+      if (!role) role = bubble.dataset.harkRole || 'assistant';
+      if (bubble.dataset.harkRole !== role) bubble.dataset.harkRole = role;
+    }
   }
 
   // Hark's own placeholder. Edited through nodeValue so React keeps owning the same text node
@@ -855,10 +905,13 @@
   // recognised by what makes them that band -- absolutely positioned, transparent to the pointer,
   // backdrop-blurred, and masked by a gradient. The send box keeps its frost: that layer is the
   // pill's own box and carries no mask.
+  let fadeNodes = [];
   function applyScrollFadeOff() {
+    // Cheap path: once the bands are known, only check that they still carry the override.
+    if (fadeNodes.length && fadeNodes.every((node) => node.isConnected && node.style.backdropFilter === 'none')) return;
+    const found = [];
     const reader = document.querySelector('[data-testid="summary-reader"]');
     for (const node of document.querySelectorAll('div')) {
-      if (node.dataset.harkFadeOff === '1') continue;
       if (reader && reader.contains(node)) continue;
       const style = getComputedStyle(node);
       const filter = style.backdropFilter || style.webkitBackdropFilter || '';
@@ -868,8 +921,11 @@
       if (style.position !== 'absolute' || style.pointerEvents !== 'none') continue;
       node.style.setProperty('backdrop-filter', 'none', 'important');
       node.style.setProperty('-webkit-backdrop-filter', 'none', 'important');
-      node.dataset.harkFadeOff = '1';
-      console.info('[Hark 额度与壁纸] 关闭渐隐虚化带', node.className || '(no class)', filter);
+      found.push(node);
+    }
+    if (found.length) {
+      fadeNodes = found;
+      console.info('[Hark 额度与壁纸] 关闭渐隐虚化带', found.length, '处');
     }
   }
 
