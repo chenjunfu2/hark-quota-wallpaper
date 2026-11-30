@@ -841,24 +841,27 @@
     });
   }
 
-  // The message list is wrapped in an absolute overlay holding two 92px bands: the top one blurs
-  // 4px with a `to bottom` mask, the bottom one 2px with a `to top` mask. They have no test id and
-  // their hashed classes change between releases, so they are recognised by what makes them that
-  // band -- a backdrop blur whose own paint is masked by a gradient -- and only inside the chat
-  // column, so the send box's frost and the cards keep theirs.
+  // The message list is wrapped in an overlay holding two 92px bands: the top one blurs 4px with a
+  // `to bottom` mask, the bottom one 2px with a `to top` mask, so both look like a grey smudge that
+  // fades out. They carry no test id and their hashed classes change between releases, so they are
+  // recognised by what makes them that band -- absolutely positioned, transparent to the pointer,
+  // backdrop-blurred, and masked by a gradient. The send box keeps its frost: that layer is the
+  // pill's own box and carries no mask.
   function applyScrollFadeOff() {
-    const column = document.querySelector('[data-testid="chat-column"]');
-    if (!column) return;
-    for (const node of column.querySelectorAll('div')) {
+    const reader = document.querySelector('[data-testid="summary-reader"]');
+    for (const node of document.querySelectorAll('div')) {
       if (node.dataset.harkFadeOff === '1') continue;
+      if (reader && reader.contains(node)) continue;
       const style = getComputedStyle(node);
       const filter = style.backdropFilter || style.webkitBackdropFilter || '';
       if (!filter.includes('blur(')) continue;
       const mask = style.maskImage || style.webkitMaskImage || '';
       if (!mask.includes('linear-gradient')) continue;
+      if (style.position !== 'absolute' || style.pointerEvents !== 'none') continue;
       node.style.setProperty('backdrop-filter', 'none', 'important');
       node.style.setProperty('-webkit-backdrop-filter', 'none', 'important');
       node.dataset.harkFadeOff = '1';
+      console.info('[Hark 额度与壁纸] 关闭渐隐虚化带', node.className || '(no class)', filter);
     }
   }
 
