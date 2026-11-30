@@ -331,8 +331,37 @@
     element.style.setProperty(property, value, 'important');
   }
 
+  // Hark keeps more than one chat surface in the document while switching conversations (the
+  // outgoing one stays mounted for the transition, and older ones can linger hidden). A plain
+  // querySelector therefore answers with whichever happens to come first in DOM order -- which is
+  // how the column width used to land on a conversation that was not on screen while the visible one
+  // stayed narrow. Every anchor used for layout is picked by visibility instead.
+  function isShown(node) {
+    if (!node || !node.isConnected) return false;
+    const rect = node.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return false;
+    const viewWidth = window.innerWidth || document.documentElement.clientWidth || 0;
+    const viewHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= viewWidth || rect.top >= viewHeight) return false;
+    const style = getComputedStyle(node);
+    return style.visibility !== 'hidden' && style.display !== 'none' && style.opacity !== '0';
+  }
+
+  const layoutDebug = () => {
+    try { return localStorage.getItem('hark-layout-debug') === '1'; } catch { return false; }
+  };
+
+  function pick(selector) {
+    let fallback = null;
+    for (const node of document.querySelectorAll(selector)) {
+      if (isShown(node)) return node;
+      if (!fallback) fallback = node;
+    }
+    return fallback;
+  }
+
   function probeRoots() {
-    const sidebar = document.querySelector('[data-testid="projects-column"]');
+    const sidebar = pick('[data-testid="projects-column"]');
     const outside = (node) => node && (!sidebar || !sidebar.contains(node));
     // The send box is the one anchor that always exists; its chain already covers the whole column.
     // Probing a message instead would make its row part of the "column stack" and stop it from being
@@ -344,14 +373,14 @@
   }
 
   function composeGlass() {
-    return document.querySelector('[data-composer-glass]');
+    return pick('[data-composer-glass]');
   }
 
   function chatInput() {
     return (
-      document.querySelector('[data-testid="chat-input"]') ||
-      document.querySelector('textarea') ||
-      document.querySelector('[contenteditable="true"]')
+      pick('[data-testid="chat-input"]') ||
+      pick('textarea') ||
+      pick('[contenteditable="true"]')
     );
   }
 
@@ -397,10 +426,10 @@
   }
 
   function applyComposerWidth(width, columnWidth) {
-    const pill = document.querySelector('[data-composer-pill]');
+    const pill = pick('[data-composer-pill]');
     const anchor = composeGlass() || pill || chatInput();
     if (!anchor) return;
-    const column = document.querySelector('[data-testid="chat-column"]');
+    const column = pick('[data-testid="chat-column"]');
     let node = anchor;
     for (let depth = 0; node && node !== column && node !== document.body && node !== document.documentElement && depth < 12; depth += 1) {
       // Stop below the row that also holds the chat column: that row is sized by applyColumnWidth,
@@ -465,10 +494,10 @@
   // are gone), but every rounded surface is painted by a [data-continuous-fill] span whose parent is
   // the block itself. That is the structure-independent anchor used here.
   function messageBlocks() {
-    const list = document.querySelector('[data-testid="message-list"]');
-    const sidebar = document.querySelector('[data-testid="projects-column"]');
-    const input = document.querySelector('[data-testid="chat-input"]');
-    const pill = document.querySelector('[data-composer-pill]');
+    const list = pick('[data-testid="message-list"]');
+    const sidebar = pick('[data-testid="projects-column"]');
+    const input = pick('[data-testid="chat-input"]');
+    const pill = pick('[data-composer-pill]');
     const blocks = [];
     document.querySelectorAll('[data-continuous-fill]').forEach((fill) => {
       const block = fill.parentElement;
@@ -492,7 +521,7 @@
 
   function applyMessageWidth(percent) {
     const share = Math.min(100, Math.max(40, percent || 100));
-    const list = document.querySelector('[data-testid="message-list"]');
+    const list = pick('[data-testid="message-list"]');
     if (list) {
       setImportant(list, 'width', '100%');
       setImportant(list, 'max-width', 'none');
@@ -537,7 +566,7 @@
     const viewport = document.documentElement.clientWidth || window.innerWidth || 0;
     if (!viewport) return;
     const width = Math.round(Math.min(px, viewport));
-    const sidebar = document.querySelector('[data-testid="projects-column"]');
+    const sidebar = pick('[data-testid="projects-column"]');
     const targets = new Set();
     let topmost = null;
     for (const root of probeRoots()) {
@@ -565,7 +594,7 @@
       // Hark's sidebar is an absolutely positioned gutter that takes no flow space, so auto margins
       // centre the column over the whole viewport and leave unequal gaps around it. Centre it in the
       // area that is actually left of the sidebar instead.
-      const sidebar = document.querySelector('[data-testid="projects-column"]');
+      const sidebar = pick('[data-testid="projects-column"]');
       const sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
       const parentRect = parent ? parent.getBoundingClientRect() : null;
       let offset = null;
@@ -596,6 +625,15 @@
       ancestor = ancestor.parentElement;
     }
     rememberColumnNodes(targets, ancestors, topmost);
+    if (layoutDebug()) {
+      console.info('[布局] 应用列宽', {
+        目标: width,
+        根: String(topmost.className || '').slice(0, 40),
+        实测: Math.round(topmost.getBoundingClientRect().width),
+        可见: isShown(topmost),
+        节点数: targets.size,
+      });
+    }
     applyComposerWidth(composerTarget, width);
     applyMessageWidth(messageTarget);
   }
@@ -619,12 +657,19 @@
   }
 
   // React (and framer-motion's whole-attribute rewrites) can drop the inline widths at any time, and
-  // nothing would re-apply them until the next mutation. A cheap check keeps the column honest.
+  // nothing would re-apply them until the next DOM change. The check measures the message list that
+  // is actually on screen -- after a conversation switch that is a different element from the one
+  // remembered here, so an identity check would miss it.
   setInterval(() => {
-    if (!columnTop || !columnTop.isConnected || !chatTarget) return;
+    if (!chatTarget) return;
     const viewport = document.documentElement.clientWidth || window.innerWidth || 0;
     const want = Math.round(Math.min(chatTarget, viewport));
-    if (Math.abs(columnTop.getBoundingClientRect().width - want) > 2) applyColumnWidth(chatTarget);
+    const list = pick('[data-testid="message-list"]');
+    if (!list) return;
+    if (Math.abs(list.getBoundingClientRect().width - want) > 2) {
+      if (layoutDebug()) console.info('[布局] 自检：列表宽', Math.round(list.getBoundingClientRect().width), '目标', want, '→ 重新应用');
+      applyColumnWidth(chatTarget);
+    }
   }, 700);
 
   const LAYOUT_KEY = 'hark-switch.layout';
@@ -667,8 +712,8 @@
         element = element.parentElement;
       }
       const glass = chatInput();
-      const card = document.querySelector('[data-testid="summary-reader"]');
-      const list = document.querySelector('[data-testid="message-list"]');
+      const card = pick('[data-testid="summary-reader"]');
+      const list = pick('[data-testid="message-list"]');
       const measured = [
         list ? `消息区 ${Math.round(list.getBoundingClientRect().width)}px` : '',
         glass ? `输入框 ${Math.round(glass.getBoundingClientRect().width)}px` : '',
@@ -790,12 +835,12 @@
     let enabled = false;
     try { enabled = localStorage.getItem('hark-scroll-debug') === '1'; } catch { enabled = false; }
     if (!enabled) return;
-    const list = document.querySelector('[data-testid="message-list"]');
+    const list = pick('[data-testid="message-list"]');
     if (!list) return;
     const inner = list.firstElementChild;
     const style = getComputedStyle(list);
-    const spacer = document.querySelector('[data-row-spacer]');
-    const pill = document.querySelector('[data-composer-pill]');
+    const spacer = list.querySelector('[data-row-spacer]');
+    const pill = pick('[data-composer-pill]');
     console.info('[Hark 滚动]', {
       top: Math.round(list.scrollTop),
       height: Math.round(list.scrollHeight),
@@ -867,7 +912,7 @@
   // survives class renames, and when the alignment cannot be read (a block that was stretched to
   // full width reports the same value on both sides) the position inside the list decides.
   function applyTextColors() {
-    const list = document.querySelector('[data-testid="message-list"]');
+    const list = pick('[data-testid="message-list"]');
     const listRect = list ? list.getBoundingClientRect() : null;
     for (const bubble of document.querySelectorAll('[data-testid="message-bubble"]')) {
       const text = bubble.querySelector('[data-testid="message-text"]') || bubble;
