@@ -90,13 +90,11 @@
     html[data-hark-composer-bg] [data-composer-glass] [data-continuous-fill] {
       background: var(--hark-composer-bg) !important;
     }
-    /* The send box frosts everything behind it with a 50px backdrop blur (--continuous-backdrop),
-       which reads as a grey smudge over the wallpaper and the last message. Keep the tint, drop the
-       blur. */
-    [data-composer-glass] {
-      backdrop-filter: none !important;
-      -webkit-backdrop-filter: none !important;
-    }
+    /* Hark fades the top and bottom of the message list with two 92px bands that blur what scrolls
+       under them (4px at the top, 2px at the bottom). That reads as a grey smudge across the whole
+       bottom edge and over the first message at the top, so they are switched off further down, by
+       computed property rather than by class name. The send box keeps its own frost: that layer is
+       exactly the pill's own box, not a full-width band. */
     /* Same treatment for the 聊天 / 项目 switcher pill in the top bar; matched by its two direct
        tab children instead of the hashed class. */
     :has(> [aria-label="聊天"]):has(> [aria-label="项目"]) {
@@ -356,13 +354,29 @@
   // the column's inner padding is respected; then the element that wraps *both* the painted pill and
   // its content is narrowed. Forcing the column width on the composer's ancestors made the pill box
   // wider than the background Hark paints, which pushed the +/mic buttons outside the pill.
-  // Only ever touches the composer wrapper and the pill itself; anything patched on a previous pass
-  // that is no longer needed gets its inline value removed again.
+  // Only ever touches the composer subtree; anything patched on a previous pass that is no longer
+  // needed gets its inline value removed again. The wrappers above the pill are stretched to the full
+  // column width (see above), so their empty side strips used to sit on top of the message scroller
+  // and swallow clicks: the bottom of the scrollbar could not be grabbed. Each wrapper is made
+  // transparent to the pointer while its own children keep whatever they already had, so only the
+  // empty space becomes click-through and every control stays clickable.
   let composerPointerNodes = [];
-  function applyComposerPointer(host, pill) {
+  function applyComposerPointer(pill) {
     const next = [];
-    if (host && host !== pill) next.push([host, 'none']);
-    if (pill) next.push([pill, 'auto']);
+    if (pill) {
+      let path = pill;
+      let node = pill.parentElement;
+      for (let depth = 0; node && node !== document.body && node !== document.documentElement && depth < 10; depth += 1) {
+        if (getComputedStyle(node).pointerEvents === 'none') break; // reached the composer tray
+        next.push([node, 'none']);
+        for (const child of node.children) {
+          if (child !== path && getComputedStyle(child).pointerEvents !== 'none') next.push([child, 'auto']);
+        }
+        path = node;
+        node = node.parentElement;
+      }
+      next.push([pill, 'auto']);
+    }
     for (const [node] of composerPointerNodes) {
       if (!next.some(([keep]) => keep === node)) node.style.removeProperty('pointer-events');
     }
@@ -398,7 +412,7 @@
     // and keeping only the pill interactive fixes that with two nodes, both restored on the next
     // pass -- this is the bounded version of the earlier attempt that walked up to the page root
     // and killed every pointer event on the page.
-    applyComposerPointer(host, pill);
+    applyComposerPointer(pill);
     if (!width) return;
     const available = Math.round(host.getBoundingClientRect().width);
     if (!available) return;
@@ -827,6 +841,27 @@
     });
   }
 
+  // The message list is wrapped in an absolute overlay holding two 92px bands: the top one blurs
+  // 4px with a `to bottom` mask, the bottom one 2px with a `to top` mask. They have no test id and
+  // their hashed classes change between releases, so they are recognised by what makes them that
+  // band -- a backdrop blur whose own paint is masked by a gradient -- and only inside the chat
+  // column, so the send box's frost and the cards keep theirs.
+  function applyScrollFadeOff() {
+    const column = document.querySelector('[data-testid="chat-column"]');
+    if (!column) return;
+    for (const node of column.querySelectorAll('div')) {
+      if (node.dataset.harkFadeOff === '1') continue;
+      const style = getComputedStyle(node);
+      const filter = style.backdropFilter || style.webkitBackdropFilter || '';
+      if (!filter.includes('blur(')) continue;
+      const mask = style.maskImage || style.webkitMaskImage || '';
+      if (!mask.includes('linear-gradient')) continue;
+      node.style.setProperty('backdrop-filter', 'none', 'important');
+      node.style.setProperty('-webkit-backdrop-filter', 'none', 'important');
+      node.dataset.harkFadeOff = '1';
+    }
+  }
+
   function scan() {
     document.querySelectorAll(CODE_SELECTOR).forEach((element) => {
       if (isCodeBlock(element)) fix(element);
@@ -836,6 +871,7 @@
     applySidebar();
     applyColumnWidth(chatTarget);
     applyFillShapes();
+    applyScrollFadeOff();
   }
 
   function schedule() {
