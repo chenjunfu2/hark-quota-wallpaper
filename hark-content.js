@@ -356,6 +356,20 @@
   // the column's inner padding is respected; then the element that wraps *both* the painted pill and
   // its content is narrowed. Forcing the column width on the composer's ancestors made the pill box
   // wider than the background Hark paints, which pushed the +/mic buttons outside the pill.
+  // Only ever touches the composer wrapper and the pill itself; anything patched on a previous pass
+  // that is no longer needed gets its inline value removed again.
+  let composerPointerNodes = [];
+  function applyComposerPointer(host, pill) {
+    const next = [];
+    if (host && host !== pill) next.push([host, 'none']);
+    if (pill) next.push([pill, 'auto']);
+    for (const [node] of composerPointerNodes) {
+      if (!next.some(([keep]) => keep === node)) node.style.removeProperty('pointer-events');
+    }
+    for (const [node, value] of next) node.style.setProperty('pointer-events', value);
+    composerPointerNodes = next;
+  }
+
   function applyComposerWidth(width, columnWidth) {
     const pill = document.querySelector('[data-composer-pill]');
     const anchor = composeGlass() || pill || chatInput();
@@ -378,6 +392,13 @@
     host.style.removeProperty('margin-left');
     host.style.removeProperty('margin-right');
     host.style.removeProperty('flex');
+    // The composer tray spans the whole column while the pill inside it is narrower, so the empty
+    // strips beside the pill sat on top of the message scroller and swallowed pointer events: the
+    // bottom ~90px of the scrollbar could not be grabbed. Handing the tray to the scroller (none)
+    // and keeping only the pill interactive fixes that with two nodes, both restored on the next
+    // pass -- this is the bounded version of the earlier attempt that walked up to the page root
+    // and killed every pointer event on the page.
+    applyComposerPointer(host, pill);
     if (!width) return;
     const available = Math.round(host.getBoundingClientRect().width);
     if (!available) return;
