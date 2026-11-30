@@ -607,8 +607,7 @@
     if (area === 'local' && changes[LAYOUT_KEY]) applyLayout(changes[LAYOUT_KEY].newValue);
   });
 
-  // Sidebar collapse. Hark's sidebar is a fixed absolute panel with no toggle of its own, so the
-  // button is injected into <body> (React re-renders of the sidebar cannot remove it) and the state
+  // Sidebar collapse. Hark's sidebar is a fixed absolute panel with no toggle of its own, so the  // button is injected into <body> (React re-renders of the sidebar cannot remove it) and the state
   // lives in chrome.storage.local so it survives reloads.
   const SIDEBAR_KEY = 'hark-switch.sidebar';
   const TOGGLE_ID = 'hark-sidebar-toggle';
@@ -674,6 +673,50 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes[SIDEBAR_KEY]) applySidebarSettings(changes[SIDEBAR_KEY].newValue);
   });
+
+  // Hark virtualises the history: rows that leave the viewport are replaced by a spacer whose height
+  // is only an estimate, so the scroll height keeps changing and the (now visible) scrollbar thumb
+  // jumps back and forth as history is loaded and unloaded. Keep the list at the tallest height seen
+  // in this conversation by padding the bottom, so the thumb keeps its scale instead of bouncing.
+  // Switching conversation resets it, otherwise the padding would survive into a shorter chat.
+  let scrollFloor = 0;
+  let scrollExtra = 0;
+  let scrollPath = typeof location !== 'undefined' ? location.pathname : '';
+  let scrollFrame = 0;
+
+  function stabilizeScroll() {
+    const list = document.querySelector('[data-testid="message-list"]');
+    if (!list) return;
+    const path = typeof location !== 'undefined' ? location.pathname : '';
+    if (path !== scrollPath) {
+      scrollPath = path;
+      scrollFloor = 0;
+      scrollExtra = 0;
+      list.style.removeProperty('padding-bottom');
+    }
+    const height = Number(list.scrollHeight) - scrollExtra;
+    if (!Number.isFinite(height)) return;
+    if (height > scrollFloor) scrollFloor = height;
+    const wish = Math.max(0, Math.round(scrollFloor - height));
+    if (wish === scrollExtra) return;
+    // Read our own contribution out of the computed padding to recover Hark's value for it.
+    const padBottom = parseFloat(getComputedStyle(list).paddingBottom) || 0;
+    const base = Math.max(0, Math.round(padBottom - scrollExtra));
+    scrollExtra = wish;
+    if (wish > 0) setImportant(list, 'padding-bottom', `calc(${base}px + ${wish}px)`);
+    else list.style.removeProperty('padding-bottom');
+  }
+
+  document.addEventListener('scroll', (event) => {
+    const target = event.target;
+    if (!target || typeof target.getAttribute !== 'function') return;
+    if (target.getAttribute('data-testid') !== 'message-list') return;
+    if (scrollFrame) return;
+    // Per animation frame, so the compensation lands in the same frame as Hark's re-layout.
+    scrollFrame = typeof requestAnimationFrame === 'function'
+      ? requestAnimationFrame(() => { scrollFrame = 0; stabilizeScroll(); })
+      : setTimeout(() => { scrollFrame = 0; stabilizeScroll(); }, 16);
+  }, true);
 
   // Hark animates its sky/background with the real clock. The MAIN-world observer hooks window.hark
   // and keeps the scene at a fixed hour when this is enabled.
@@ -751,6 +794,7 @@
     applySidebar();
     applyColumnWidth(chatTarget);
     applyFillShapes();
+    stabilizeScroll();
   }
 
   function schedule() {

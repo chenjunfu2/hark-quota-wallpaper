@@ -91,6 +91,7 @@ Hark 的侧栏是 `position: absolute` 的固定面板（`width: calc((100vw - 7
 
 - 代码块不换行、横向滚动，并显式绘制 8px 横向滚动条（Hark 全局隐藏了滚动条，否则超长代码看起来像被裁切）。
 - 消息区滚动条：Hark 给 `[data-testid="message-list"]` 写了 `scrollbar-width: none` + `::-webkit-scrollbar { display: none }`，本扩展用 `scrollbar-width: thin` + `scrollbar-color`（同款 slate 灰）把它恢复成细滚动条。
+- 滚动条跳动：Hark 把历史消息虚拟化，滚出视口的行会被换成高度只是估算值的 `data-row-spacer`，所以内容总高度一直在变，滑块也就来回跳。`stabilizeScroll()` 记录当前会话见过的**最大高度**，当高度变小时用 `padding-bottom` 把差额补回来，让总高度保持不变（滑块比例和位置就不动了）；切换会话（`location.pathname` 变化）时清零，避免把上一段对话的高度带过去。补偿加在列表底部，所以滚到最底部时会比原样多出一段空白——这是「保留完整大小」的代价。
 - `hark-content.js` 在页面样式之后注入 `<style>`，用同特异性 `!important` 压过站点样式：
   - **打开卡片宽度**：真正限制它的是外层容器 `[data-testid="summary-reader"]`（Hark 固定 ~720px），只改内层 `._1v8i1ba8` 会“改大无效、改小一圈白边”。现在把 reader 的 `width` / `max-width` 设成「打开卡片宽度」（上限 92vw），内层 `._1v8i1ba8` 用 `width: 100%`。
   - **打开卡片高度**：reader 本身是 `position: fixed` + `top: 140px` + `bottom: 24px`，那 140px 是给顶部一条只显示「摘要」两个字的固定工具栏留的空白。现在把 `top`/`bottom` 都设成 0 让它从顶到底铺满，并把 `[data-testid="overlay-top-bar"]` 里的标题文字用 `visibility: hidden` 藏掉（不能用 `display: none`，否则会掉出网格、把「更多」按钮挤到中间）；关闭 ✕ 和「更多」在窗口左右边缘、位于居中卡片之外，仍然可点。
