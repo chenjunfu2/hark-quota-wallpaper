@@ -65,18 +65,23 @@
       background: var(--hark-card-bg) !important;
       color: var(--hark-card-text) !important;
     }
-    /* The opened card is clipped by its reader container: Hark sizes [data-testid="summary-reader"]
-       to ~720px and paints the rounded surface through a sibling [data-continuous-fill] whose
-       clip-path is a fixed path for that 720px box. Resizing only the inner content div therefore
-       left the old 720px surface behind (the white margins). Widen the reader here; Hark re-measures
-       its rounded surface by itself.
-       rebuilds the surface with a size-relative inset. */
+    /* The opened card is position:fixed with top:140px / bottom:24px and a hard-coded 720px width;
+       it paints its rounded surface through a sibling [data-continuous-fill] whose clip-path Hark
+       re-measures by itself. Widen it here and let it run the full height, then drop the bar label
+       that reserved those 140px. */
     [data-testid="summary-reader"] {
       width: min(var(--hark-card-width, 960px), 92vw) !important;
       max-width: min(var(--hark-card-width, 960px), 92vw) !important;
       min-width: 0 !important;
+      top: 0 !important;
+      bottom: 0 !important;
       margin-left: auto !important;
       margin-right: auto !important;
+    }
+    /* That bar is fixed at the top and only carries the "摘要" label; its close/action buttons sit at
+       the window edges (outside a centred card) and stay usable. */
+    [data-testid="overlay-top-bar"] > span {
+      display: none !important;
     }
     /* Composer / send box: recolour its rounded fill and 1px stroke. */
     html[data-hark-composer-bg] [data-composer-glass] [data-continuous-fill] {
