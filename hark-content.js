@@ -356,6 +356,18 @@
     host.style.removeProperty('margin-left');
     host.style.removeProperty('margin-right');
     host.style.removeProperty('flex');
+    // The composer tray spans the whole column and sits over the bottom of the message list, so it
+    // swallows clicks on the scrollbar there. Make everything between the pill and the *container of
+    // the column* click-through (never the column's own container, that would kill the whole page)
+    // and keep only the pill itself (and its controls) interactive.
+    setImportant(host, 'pointer-events', 'auto');
+    let tray = host.parentElement;
+    for (let depth = 0; tray && tray !== document.body && tray !== document.documentElement && depth < 12; depth += 1) {
+      if (tray === column) break;
+      if (column && tray.contains(column)) break;
+      setImportant(tray, 'pointer-events', 'none');
+      tray = tray.parentElement;
+    }
     if (!width) return;
     const available = Math.round(host.getBoundingClientRect().width);
     if (!available) return;
@@ -676,57 +688,45 @@
 
   // Hark virtualises the history: rows that leave the viewport are replaced by a spacer whose height
   // is only an estimate, so the scroll height keeps changing and the (now visible) scrollbar thumb
-  // bounces as history is loaded and unloaded. Keep the list at the tallest height seen in this
-  // conversation by adding space at the *top* of the content, so the blank is consumed by history
-  // that loads later instead of sitting under the newest message.
-  //
-  // Two details matter:
-  //  - the space goes on the inner stack (`message-list > *`), never on the scroll container itself:
-  //    padding on the container changed its own box height and made the thumb overflow its track;
-  //  - growing the top pushes the content down, so `scrollTop` is shifted by the same amount (and
-  //    back when history shrinks the gap) to keep the viewport anchored on the same message.
-  // Switching conversation resets it, otherwise the gap would survive into a shorter chat.
-  let scrollFloor = 0;
-  let scrollExtra = 0;
-  let scrollPath = typeof location !== 'undefined' ? location.pathname : '';
-  let scrollFrame = 0;
+  // bounces as history is loaded and unloaded. Two attempts at compensating for it (padding on the
+  // container, then a padded gap plus a scrollTop shift) both fought Hark's own scroll management and
+  // displaced messages, so nothing is forced here any more. The scrollbar therefore follows Hark's
+  // real height; the opt-in logging below is what a later, data-driven attempt should be based on.
+  // Enable it with: localStorage.setItem('hark-scroll-debug', '1')
+  let scrollTimer = 0;
 
-  function stabilizeScroll() {
+  function logScroll() {
+    let enabled = false;
+    try { enabled = localStorage.getItem('hark-scroll-debug') === '1'; } catch { enabled = false; }
+    if (!enabled) return;
     const list = document.querySelector('[data-testid="message-list"]');
-    const inner = list ? list.firstElementChild : null;
-    if (!inner) return;
-    const path = typeof location !== 'undefined' ? location.pathname : '';
-    if (path !== scrollPath) {
-      scrollPath = path;
-      scrollFloor = 0;
-      scrollExtra = 0;
-      inner.style.removeProperty('padding-top');
-    }
-    const height = Number(list.scrollHeight) - scrollExtra;
-    if (!Number.isFinite(height)) return;
-    if (height > scrollFloor) scrollFloor = height;
-    const wish = Math.min(20000, Math.max(0, Math.round(scrollFloor - height)));
-    if (wish === scrollExtra) return;
-    const delta = wish - scrollExtra;
-    // Recover Hark's own padding-top by subtracting what we added.
-    const padTop = parseFloat(getComputedStyle(inner).paddingTop) || 0;
-    const base = Math.max(0, Math.round(padTop - scrollExtra));
-    scrollExtra = wish;
-    if (wish > 0) setImportant(inner, 'padding-top', `calc(${base}px + ${wish}px)`);
-    else inner.style.removeProperty('padding-top');
-    // Keep the message in the viewport where it was.
-    if (delta) list.scrollTop += delta;
+    if (!list) return;
+    const inner = list.firstElementChild;
+    const style = getComputedStyle(list);
+    const spacer = document.querySelector('[data-row-spacer]');
+    const pill = document.querySelector('[data-composer-pill]');
+    console.info('[Hark 滚动]', {
+      top: Math.round(list.scrollTop),
+      height: Math.round(list.scrollHeight),
+      client: Math.round(list.clientHeight),
+      padTop: style.paddingTop,
+      padBottom: style.paddingBottom,
+      innerPadTop: inner ? getComputedStyle(inner).paddingTop : '-',
+      spacer: spacer ? Math.round(spacer.getBoundingClientRect().height) : 0,
+      rows: document.querySelectorAll('[data-row-slot]').length,
+      composer: pill ? Math.round(pill.getBoundingClientRect().height) : 0,
+    });
   }
 
   document.addEventListener('scroll', (event) => {
     const target = event.target;
     if (!target || typeof target.getAttribute !== 'function') return;
     if (target.getAttribute('data-testid') !== 'message-list') return;
-    if (scrollFrame) return;
-    // Per animation frame, so the compensation lands in the same frame as Hark's re-layout.
-    scrollFrame = typeof requestAnimationFrame === 'function'
-      ? requestAnimationFrame(() => { scrollFrame = 0; stabilizeScroll(); })
-      : setTimeout(() => { scrollFrame = 0; stabilizeScroll(); }, 16);
+    if (scrollTimer) return;
+    scrollTimer = setTimeout(() => {
+      scrollTimer = 0;
+      logScroll();
+    }, 250);
   }, true);
 
   // Hark animates its sky/background with the real clock. The MAIN-world observer hooks window.hark
@@ -805,7 +805,6 @@
     applySidebar();
     applyColumnWidth(chatTarget);
     applyFillShapes();
-    stabilizeScroll();
   }
 
   function schedule() {
