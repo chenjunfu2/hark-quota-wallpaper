@@ -676,9 +676,16 @@
 
   // Hark virtualises the history: rows that leave the viewport are replaced by a spacer whose height
   // is only an estimate, so the scroll height keeps changing and the (now visible) scrollbar thumb
-  // jumps back and forth as history is loaded and unloaded. Keep the list at the tallest height seen
-  // in this conversation by padding the bottom, so the thumb keeps its scale instead of bouncing.
-  // Switching conversation resets it, otherwise the padding would survive into a shorter chat.
+  // bounces as history is loaded and unloaded. Keep the list at the tallest height seen in this
+  // conversation by adding space at the *top* of the content, so the blank is consumed by history
+  // that loads later instead of sitting under the newest message.
+  //
+  // Two details matter:
+  //  - the space goes on the inner stack (`message-list > *`), never on the scroll container itself:
+  //    padding on the container changed its own box height and made the thumb overflow its track;
+  //  - growing the top pushes the content down, so `scrollTop` is shifted by the same amount (and
+  //    back when history shrinks the gap) to keep the viewport anchored on the same message.
+  // Switching conversation resets it, otherwise the gap would survive into a shorter chat.
   let scrollFloor = 0;
   let scrollExtra = 0;
   let scrollPath = typeof location !== 'undefined' ? location.pathname : '';
@@ -686,25 +693,29 @@
 
   function stabilizeScroll() {
     const list = document.querySelector('[data-testid="message-list"]');
-    if (!list) return;
+    const inner = list ? list.firstElementChild : null;
+    if (!inner) return;
     const path = typeof location !== 'undefined' ? location.pathname : '';
     if (path !== scrollPath) {
       scrollPath = path;
       scrollFloor = 0;
       scrollExtra = 0;
-      list.style.removeProperty('padding-bottom');
+      inner.style.removeProperty('padding-top');
     }
     const height = Number(list.scrollHeight) - scrollExtra;
     if (!Number.isFinite(height)) return;
     if (height > scrollFloor) scrollFloor = height;
-    const wish = Math.max(0, Math.round(scrollFloor - height));
+    const wish = Math.min(20000, Math.max(0, Math.round(scrollFloor - height)));
     if (wish === scrollExtra) return;
-    // Read our own contribution out of the computed padding to recover Hark's value for it.
-    const padBottom = parseFloat(getComputedStyle(list).paddingBottom) || 0;
-    const base = Math.max(0, Math.round(padBottom - scrollExtra));
+    const delta = wish - scrollExtra;
+    // Recover Hark's own padding-top by subtracting what we added.
+    const padTop = parseFloat(getComputedStyle(inner).paddingTop) || 0;
+    const base = Math.max(0, Math.round(padTop - scrollExtra));
     scrollExtra = wish;
-    if (wish > 0) setImportant(list, 'padding-bottom', `calc(${base}px + ${wish}px)`);
-    else list.style.removeProperty('padding-bottom');
+    if (wish > 0) setImportant(inner, 'padding-top', `calc(${base}px + ${wish}px)`);
+    else inner.style.removeProperty('padding-top');
+    // Keep the message in the viewport where it was.
+    if (delta) list.scrollTop += delta;
   }
 
   document.addEventListener('scroll', (event) => {
