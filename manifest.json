@@ -23,6 +23,7 @@
     { "matches": ["https://hark.com/*"], "css": ["hark-content.css"], "run_at": "document_start", "all_frames": false },
     { "matches": ["https://hark.com/*"], "css": ["wallpaper.css"], "js": ["wallpaper.js"], "run_at": "document_start", "all_frames": false },
     { "matches": ["https://hark.com/*"], "js": ["quota-observer.js"], "run_at": "document_start", "world": "MAIN", "all_frames": false },
+    { "matches": ["https://hark.com/*"], "js": ["scroll-guard.js"], "run_at": "document_start", "world": "MAIN", "all_frames": false },
     { "matches": ["https://hark.com/*"], "js": ["hark-content.js"], "run_at": "document_idle", "all_frames": false },
     { "matches": ["https://hark.com/*"], "js": ["quota-format.js", "quota-widget.js"], "run_at": "document_idle", "all_frames": false }
   ],
