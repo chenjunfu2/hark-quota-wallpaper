@@ -136,19 +136,19 @@
       max-width: none !important;
       width: 100% !important;
     }
-    /* Which side a bubble sits on is decided at runtime (align-self: flex-end = yours) and written
-       as data-hark-role, because the hashed row classes that used to be used for this are layout
+    /* Which side a bubble sits on is decided at runtime (align-self ends your side) and written as
+       data-hark-role, because the hashed row classes that used to be used for this are layout
        utilities and move between releases -- that is what made user messages take the assistant
-       palette. */
+       palette. Only bubbles that already carry a role are repainted: a message that is being mounted
+       keeps Hark's own colours for the frame or two before the observer tags it, instead of flashing
+       the assistant palette and then animating over to yours. */
     [data-testid="message-bubble"] {
-      color: var(--hark-bubbleAssistant-text) !important;
       border-radius: 18px !important;
       overflow: hidden !important;
     }
-    [data-testid="message-bubble"] :is(p, li, h1, h2, h3, h4, strong, em, a) {
-      color: var(--hark-bubbleAssistant-text) !important;
-    }
-    [data-testid="message-bubble"] [data-testid="message-text"] > span {
+    [data-testid="message-bubble"][data-hark-role="assistant"],
+    [data-testid="message-bubble"][data-hark-role="assistant"] :is(p, li, h1, h2, h3, h4, strong, em, a),
+    [data-testid="message-bubble"][data-hark-role="assistant"] [data-testid="message-text"] > span {
       color: var(--hark-bubbleAssistant-text) !important;
     }
     [data-testid="message-bubble"][data-hark-role="user"],
@@ -157,8 +157,8 @@
       color: var(--hark-bubbleUser-text) !important;
     }
     /* Bubbles paint their own rounded surface through [data-continuous-fill]; recolour that layer
-       directly. Assistant rule excludes the user's own bubble so the two palettes stay independent. */
-    html[data-hark-bubbleAssistant-bg] [data-testid="message-bubble"]:not([data-hark-role="user"]) [data-continuous-fill] {
+       directly. */
+    html[data-hark-bubbleAssistant-bg] [data-testid="message-bubble"][data-hark-role="assistant"] [data-continuous-fill] {
       background: var(--hark-bubbleAssistant-bg) !important;
     }
     html[data-hark-bubbleUser-bg] [data-testid="message-bubble"][data-hark-role="user"] [data-continuous-fill] {
@@ -917,32 +917,36 @@
   let timer = 0;
   let currentInterface = null;
 
+  function bubbleRole(bubble) {
+    const text = bubble.querySelector('[data-testid="message-text"]') || bubble;
+    // Chrome reports the computed value of `align-self: flex-end` as `flow-end` (and flex-start as
+    // flow-start), so both spellings have to be accepted -- matching only flex-end silently sent
+    // every bubble to the assistant palette.
+    const align = getComputedStyle(text).alignSelf;
+    if (align === 'flow-end' || align === 'flex-end' || align === 'end' || align === 'self-end') return 'user';
+    if (align === 'flow-start' || align === 'flex-start' || align === 'start' || align === 'self-start') return 'assistant';
+    const list = pick('[data-testid="message-list"]');
+    if (!list) return null;
+    const listRect = list.getBoundingClientRect();
+    const rect = bubble.getBoundingClientRect();
+    if (!rect.width || rect.width >= listRect.width - 24) return null;
+    return rect.left - listRect.left > listRect.right - rect.right ? 'user' : 'assistant';
+  }
+
+  function tagBubble(bubble, force) {
+    if (bubble.dataset.harkRole && !force) return;
+    const role = bubbleRole(bubble);
+    if (role && bubble.dataset.harkRole !== role) bubble.dataset.harkRole = role;
+  }
+
   // Hark does not expose a role attribute, and the row classes that look like one (._1rkfhlb7 and
   // friends) are layout utilities that ended up on both sides. What it does encode is the side: the
-  // user's text block is aligned to the end of its flex row, the assistant's to the start. That
-  // survives class renames, and when the alignment cannot be read (a block that was stretched to
-  // full width reports the same value on both sides) the position inside the list decides.
+  // user's text block is aligned to the end of its flex row. That survives class renames, and when
+  // the alignment cannot be read the position inside the list decides.
   function applyTextColors() {
-    const list = pick('[data-testid="message-list"]');
-    const listRect = list ? list.getBoundingClientRect() : null;
-    for (const bubble of document.querySelectorAll('[data-testid="message-bubble"]')) {
-      const text = bubble.querySelector('[data-testid="message-text"]') || bubble;
-      // Chrome reports the computed value of `align-self: flex-end` as `flow-end` (and flex-start as
-      // flow-start), so both spellings have to be accepted -- matching only flex-end silently sent
-      // every bubble to the assistant palette.
-      const align = getComputedStyle(text).alignSelf;
-      const userSide = align === 'flow-end' || align === 'flex-end' || align === 'end' || align === 'self-end';
-      const assistantSide = align === 'flow-start' || align === 'flex-start' || align === 'start' || align === 'self-start';
-      let role = userSide ? 'user' : assistantSide ? 'assistant' : null;
-      if (!role && listRect) {
-        const rect = bubble.getBoundingClientRect();
-        if (rect.width > 0 && rect.width < listRect.width - 24) {
-          role = rect.left - listRect.left > listRect.right - rect.right ? 'user' : 'assistant';
-        }
-      }
-      if (!role) role = bubble.dataset.harkRole || 'assistant';
-      if (bubble.dataset.harkRole !== role) bubble.dataset.harkRole = role;
-    }
+    // Full pass: re-derives every bubble, so a node the virtualiser recycled for a different message
+    // is corrected too (the fast observer path only tags nodes that are new).
+    for (const bubble of document.querySelectorAll('[data-testid="message-bubble"]')) tagBubble(bubble, true);
   }
 
   // Hark's own placeholder. Edited through nodeValue so React keeps owning the same text node
@@ -1011,6 +1015,21 @@
   }
 
   new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
+  // Tag freshly mounted bubbles right here instead of waiting for the debounced scan. Mutation
+  // callbacks run before the next paint, so a message that appears (new conversation, a row mounted
+  // while dragging through history) is painted in the right palette from the first frame, rather
+  // than in Hark's default and then transitioning over.
+  new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (typeof node.matches === 'function' && node.matches('[data-testid="message-bubble"]')) tagBubble(node);
+        if (typeof node.querySelectorAll === 'function') {
+          for (const bubble of node.querySelectorAll('[data-testid="message-bubble"]')) tagBubble(bubble);
+        }
+      }
+    }
+  }).observe(document.documentElement, { childList: true, subtree: true });
   scan();
   // Hark mounts React after document_idle and rewrites whole style attributes, so a pass that runs
   // before that measures an unfinished layout. Re-run a few times once layout and fonts settle.
