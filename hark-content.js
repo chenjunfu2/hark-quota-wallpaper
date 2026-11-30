@@ -129,6 +129,50 @@
     [data-testid="projects-column"] :is(div, span, button, p, a) {
       color: var(--hark-sidebar-text) !important;
     }
+    /* ---- Width contract ---------------------------------------------------------------
+       Hark re-renders the conversation when you switch to another one, and framer-motion rewrites
+       whole style attributes while it does. Every width written inline from here was therefore
+       dropped on the next render, and only the conversation that happened to be mounted when the
+       last pass ran kept its width -- which is exactly the "some conversations are wide, the rest
+       are back to Hark's default" behaviour.
+       Widths are now one CSS variable on <html> (React never touches that element) plus a marker
+       attribute on the element (React rewrites style, not attributes). A marker that a pass has not
+       re-applied yet is harmless, and nothing jumps, because the rule is driven by the variable
+       rather than by a measurement taken at some point in time. */
+    [data-hark-fill] {
+      width: 100% !important;
+      max-width: none !important;
+      min-width: 0 !important;
+      box-sizing: border-box !important;
+    }
+    [data-hark-col] {
+      width: var(--hark-col-w, 1020px) !important;
+      max-width: var(--hark-col-w, 1020px) !important;
+      min-width: 0 !important;
+      box-sizing: border-box !important;
+      margin-left: var(--hark-col-ml, auto) !important;
+      margin-right: var(--hark-col-mr, auto) !important;
+    }
+    /* Only set when the column's parent is a row flexbox: a flex-basis in a column flexbox would mean
+       that many px of *height*. */
+    [data-hark-colflex] {
+      flex: 0 0 var(--hark-col-w, 1020px) !important;
+    }
+    /* Bubble share: a percentage of the row, which the fill markers have already stretched, so it
+       follows the column without ever being re-measured. */
+    [data-hark-msg] {
+      width: var(--hark-msg-pct, 100%) !important;
+      max-width: var(--hark-msg-pct, 100%) !important;
+      flex: 0 0 auto !important;
+      box-sizing: border-box !important;
+    }
+    [data-hark-composer] {
+      width: var(--hark-composer-w, 100%) !important;
+      max-width: 100% !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
+      flex: 0 0 auto !important;
+    }
     /* Hark caps the scrolling content stack at 768px and pads it by up to 128px per side, so the
        conversation stays narrow no matter how wide the column is. The stack is the only child of the
        list that directly holds rows; matched structurally so the hashed class does not matter. */
@@ -164,18 +208,30 @@
     html[data-hark-bubbleUser-bg] [data-testid="message-bubble"][data-hark-role="user"] [data-continuous-fill] {
       background: var(--hark-bubbleUser-bg) !important;
     }
-    /* A code block keeps Hark's own light surface (--regular-bg), which reads as a grey box floating
-       on top of the bubble. Give it the bubble's own fill and text colour instead. The block is the
-       element that directly wraps the <pre>; matched by structure because its class is hashed. */
-    [data-testid="message-bubble"][data-hark-role="assistant"] :has(> pre),
-    [data-testid="message-bubble"][data-hark-role="assistant"] pre {
+    /* A code block is its own card inside the message, not part of the text bubble: Hark renders it
+       as [data-testid="code-card"] (its class list carries the hashed code-surface class) and paints
+       it with --regular-bg, so it read as a grey box floating next to a bubble in another colour.
+       Give it the assistant bubble's fill and text colour. The card paints through
+       [data-continuous-fill], so the custom property is handed over as well as a plain background.
+       The fill only applies when the assistant bubble itself is painted (same gate as above); the
+       text colour always does. The structural fallback keeps this working if the test id goes away. */
+    html[data-hark-bubbleAssistant-bg] [data-testid="code-card"],
+    html[data-hark-bubbleAssistant-bg] [data-testid="message-list"] :has(> pre) {
+      --continuous-fill: var(--hark-bubbleAssistant-bg) !important;
       background: var(--hark-bubbleAssistant-bg) !important;
+    }
+    html[data-hark-bubbleAssistant-bg] [data-testid="code-card"] [data-continuous-fill],
+    html[data-hark-bubbleAssistant-bg] [data-testid="code-card"] > pre,
+    html[data-hark-bubbleAssistant-bg] [data-testid="message-list"] :has(> pre) > pre {
+      background: var(--hark-bubbleAssistant-bg) !important;
+    }
+    [data-testid="code-card"],
+    [data-testid="message-list"] :has(> pre) {
       color: var(--hark-bubbleAssistant-text) !important;
     }
-    [data-testid="message-bubble"][data-hark-role="user"] :has(> pre),
-    [data-testid="message-bubble"][data-hark-role="user"] pre {
-      background: var(--hark-bubbleUser-bg) !important;
-      color: var(--hark-bubbleUser-text) !important;
+    [data-testid="code-card"] :is(pre, code, span),
+    [data-testid="message-list"] :has(> pre) > pre :is(code, span) {
+      color: var(--hark-bubbleAssistant-text) !important;
     }
     /* Closed summary cards ("打开摘要" preview) are separate from the opened detail card. */
     html[data-hark-cardPreview-bg] [data-testid="summary-card"] [data-continuous-fill] {
@@ -346,9 +402,27 @@
   // hashed (they change between Hark releases), so a stylesheet selector is unreliable. Instead the
   // stack is discovered at runtime: from a message bubble and from the composer, walk up until the
   // ancestor that also contains the sidebar, and give that shared stack the requested width.
-  function setImportant(element, property, value) {
-    if (element.style.getPropertyValue(property) === value && element.style.getPropertyPriority(property) === 'important') return;
-    element.style.setProperty(property, value, 'important');
+  // Every pass rebuilds the complete set of nodes it wants marked and hands it over here; whatever is
+  // left in the registry afterwards is unmarked, so a node that Hark moved to another branch cannot
+  // keep forcing a width there. Two registries, because a column-chain node and a bubble can never be
+  // the same element (the chain lives above the message list), and the bubble pass also runs on its
+  // own when a row is mounted while scrolling.
+  const colMarks = new Map();
+  const msgMarks = new Map();
+  function applyMarks(registry, next, sweep) {
+    if (sweep !== false) {
+      for (const [node, kind] of [...registry]) {
+        if (next.has(node)) continue;
+        node.removeAttribute('data-hark-' + kind);
+        registry.delete(node);
+      }
+    }
+    for (const [node, kind] of next) {
+      const previous = registry.get(node);
+      if (previous && previous !== kind) node.removeAttribute('data-hark-' + previous);
+      node.setAttribute('data-hark-' + kind, '1');
+      registry.set(node, kind);
+    }
   }
 
   // Hark keeps more than one chat surface in the document while switching conversations (the
@@ -356,8 +430,14 @@
   // querySelector therefore answers with whichever happens to come first in DOM order -- which is
   // how the column width used to land on a conversation that was not on screen while the visible one
   // stayed narrow. Every anchor used for layout is picked by visibility instead.
+  // Hark also keeps the previous conversations mounted *inside the same chat column* (three stacked
+  // _1p406y61 surfaces on a normal switch) and marks the inactive ones with `inert`. Those surfaces
+  // are still laid out, so a plain visibility test accepted them and the width landed on a
+  // conversation nobody could see -- the visible one went untouched, which is exactly the "switch
+  // around and some conversations are right, the rest are back to the original width" symptom.
   function isShown(node) {
     if (!node || !node.isConnected) return false;
+    if (node.closest('[inert]')) return false;
     const rect = node.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return false;
     const viewWidth = window.innerWidth || document.documentElement.clientWidth || 0;
@@ -378,6 +458,11 @@
       if (!fallback) fallback = node;
     }
     return fallback;
+  }
+
+  // The message list of the conversation that is actually on screen.
+  function activeList() {
+    return pick('[data-testid="message-list"]');
   }
 
   function probeRoots() {
@@ -445,32 +530,32 @@
     composerPointerNodes = next;
   }
 
-  function applyComposerWidth(width, columnWidth) {
+  // `marks` is the map the column pass is building; the composer nodes are part of the same chain, so
+  // they are collected into it and applied together (one sweep, no rule can outlive its node).
+  function applyComposerWidth(width, columnWidth, marks) {
     const pill = pick('[data-composer-pill]');
     const anchor = composeGlass() || pill || chatInput();
     if (!anchor) return;
     const column = pick('[data-testid="chat-column"]');
+    const own = marks || new Map();
+    const fill = (node) => {
+      if (node && own.get(node) !== 'col' && !node.hasAttribute('data-hark-col')) own.set(node, 'fill');
+    };
     let node = anchor;
     for (let depth = 0; node && node !== column && node !== document.body && node !== document.documentElement && depth < 12; depth += 1) {
-      // Stop below the row that also holds the chat column: that row is sized by applyColumnWidth,
-      // and stamping width:100% on it undid the column width (the send box is a sibling of the
-      // column, not a descendant, so this walk used to run all the way up the page).
+      // Stop below the row that also holds the chat column: that row carries the column width, and
+      // making it 100% would undo it (the send box is a sibling of the column, not a descendant, so
+      // this walk used to run all the way up the page).
       if (column && node !== column && node.contains(column)) break;
-      setImportant(node, 'width', '100%');
-      setImportant(node, 'max-width', 'none');
-      setImportant(node, 'min-width', '0');
+      fill(node);
       node = node.parentElement;
     }
     // The wrapper of the pill holds the painted background and the pill content side by side.
     const fromPill = pill && pill.parentElement && pill.parentElement !== document.body ? pill.parentElement : null;
     const host = fromPill || composerRow(anchor) || anchor.parentElement;
     if (!host) return;
-    setImportant(host, 'width', '100%');
-    setImportant(host, 'max-width', 'none');
-    setImportant(host, 'min-width', '0');
-    host.style.removeProperty('margin-left');
-    host.style.removeProperty('margin-right');
-    host.style.removeProperty('flex');
+    fill(host);
+    if (width && !host.hasAttribute('data-hark-col')) own.set(host, 'composer');
     // The composer tray spans the whole column while the pill inside it is narrower, so the empty
     // strips beside the pill sat on top of the message scroller and swallowed pointer events: the
     // bottom ~90px of the scrollbar could not be grabbed. Handing the tray to the scroller (none)
@@ -478,20 +563,9 @@
     // pass -- this is the bounded version of the earlier attempt that walked up to the page root
     // and killed every pointer event on the page.
     applyComposerPointer(pill);
-    if (!width) return;
-    const available = Math.round(host.getBoundingClientRect().width);
-    if (!available) return;
-    const target = Math.max(240, Math.min(width, available, columnWidth || width));
-    if (target >= available) return;
-    setImportant(host, 'width', target + 'px');
-    setImportant(host, 'margin-left', 'auto');
-    setImportant(host, 'margin-right', 'auto');
-    if (host.parentElement) {
-      const parent = getComputedStyle(host.parentElement);
-      if (parent.display.includes('flex') && (parent.flexDirection || 'row').startsWith('row')) {
-        setImportant(host, 'flex', `0 0 ${target}px`);
-      }
-    }
+    const target = width ? Math.max(240, Math.min(width, columnWidth || width)) : 0;
+    document.documentElement.style.setProperty('--hark-composer-w', target ? target + 'px' : '100%');
+    if (!marks) applyMarks(colMarks, own);
   }
 
   // Rounded surfaces are painted by [data-continuous-fill] with clip-path: path(...). Hark measures
@@ -514,7 +588,7 @@
   // are gone), but every rounded surface is painted by a [data-continuous-fill] span whose parent is
   // the block itself. That is the structure-independent anchor used here.
   function messageBlocks(scope) {
-    const list = pick('[data-testid="message-list"]');
+    const list = activeList();
     const sidebar = pick('[data-testid="projects-column"]');
     const input = pick('[data-testid="chat-input"]');
     const pill = pick('[data-composer-pill]');
@@ -540,51 +614,34 @@
   }
 
   // `scope` limits the pass to freshly mounted rows, so a row that appears while scrolling history
-  // can be sized in the same task instead of at the next debounced scan. Returns false when some host
-  // could not be measured yet (layout not ready), which is the signal to retry.
+  // can be sized in the same task instead of at the next debounced scan. Returns false when a row
+  // could not be reached from the message list (layout not ready), which is the signal to retry.
   function applyMessageWidth(percent, scope) {
     const share = Math.min(100, Math.max(40, percent || 100));
-    const list = pick('[data-testid="message-list"]');
+    document.documentElement.style.setProperty('--hark-msg-pct', share + '%');
+    const list = activeList();
     if (!list) return false;
-    setImportant(list, 'width', '100%');
-    setImportant(list, 'max-width', 'none');
-    setImportant(list, 'min-width', '0');
-    const items = [];
+    const marks = new Map();
+    marks.set(list, 'fill');
+    let complete = true;
+    // Fill every wrapper between the block and the message list. No depth cap: a single wrapper left
+    // at its natural width caps the whole chain (Hark pads one of them by 128px per side).
     for (const block of messageBlocks(scope)) {
-      setImportant(block, 'max-width', 'none');
-      setImportant(block, 'box-sizing', 'border-box');
-      // Fill every wrapper between the block and the message list. No depth cap: a single wrapper
-      // left at its natural width caps the whole chain (Hark pads one of them by 128px per side).
+      marks.set(block, 'msg');
       let node = block.parentElement;
       while (node && node !== list) {
-        setImportant(node, 'width', '100%');
-        setImportant(node, 'max-width', 'none');
-        setImportant(node, 'min-width', '0');
+        if (node.hasAttribute('data-hark-col')) {
+          complete = false;
+          break;
+        }
+        marks.set(node, 'fill');
         node = node.parentElement;
       }
-      if (block.parentElement) items.push({ block, host: block.parentElement });
+      if (node !== list) complete = false;
     }
-    if (!items.length) return true;
-    // Measure every host after the stretch, then write once. The host is already 100% of its own
-    // parent, so its measured width is the real usable width (column 1020 → usable 764/988).
-    // Deriving the width from the column instead overhung the container and clipped the right edge.
-    const hosts = new Set(items.map((item) => item.host));
-    const widths = new Map();
-    for (const host of hosts) widths.set(host, host.getBoundingClientRect().width);
-    let measured = 0;
-    for (const { block, host } of items) {
-      const available = widths.get(host) || 0;
-      if (!available) continue;
-      measured += 1;
-      const target = Math.round((available * share) / 100);
-      // A flex-grow item ignores `width`; the basis is what actually decides its size.
-      const parentStyle = getComputedStyle(host);
-      if (parentStyle.display.includes('flex') && (parentStyle.flexDirection || 'row').startsWith('row')) {
-        setImportant(block, 'flex', `0 0 ${target}px`);
-      }
-      setImportant(block, 'width', target + 'px');
-    }
-    return measured === items.length;
+    // A scoped pass only adds marks; only a full pass clears what dropped out.
+    applyMarks(msgMarks, marks, !scope);
+    return complete;
   }
 
   // Re-applies the message width until every host could be measured. Right after a conversation
@@ -616,116 +673,118 @@
     });
   }
 
+  let columnTop = null;
   function applyColumnWidth(px) {
-    const viewport = document.documentElement.clientWidth || window.innerWidth || 0;
+    const root = document.documentElement;
+    const viewport = root.clientWidth || window.innerWidth || 0;
     if (!viewport) return;
     const width = Math.round(Math.min(px, viewport));
+    // The value lives on <html>. React never rewrites that element, so the width cannot be lost
+    // between two passes even when every marked node is replaced by a new render.
+    root.style.setProperty('--hark-col-w', width + 'px');
     const sidebar = pick('[data-testid="projects-column"]');
-    const targets = new Set();
-    let topmost = null;
-    for (const root of probeRoots()) {
-      let element = root;
+    const marks = new Map();
+    // Collects the chain from a node up to the row that also holds the sidebar, marking everything as
+    // a filler. `stopAt` bounds a second walk to the top the first one already found.
+    const walkUp = (base, stopAt) => {
+      let highest = null;
+      let element = base;
       for (let depth = 0; element && element !== document.body && element !== document.documentElement && depth < 24; depth += 1) {
+        if (stopAt && element === stopAt) {
+          highest = element;
+          break;
+        }
         // The stack stops right below the row that also holds the sidebar; never resize that row.
         if (sidebar && element !== sidebar && element.contains(sidebar)) break;
         if (element !== sidebar) {
-          targets.add(element);
-          topmost = element;
+          marks.set(element, 'fill');
+          highest = element;
         }
         element = element.parentElement;
       }
+      return highest;
+    };
+    // Walk up from the conversation that is on screen -- not from a bare querySelector, because the
+    // abandoned surfaces inside the same column are still laid out and would win the race. The send
+    // box is a sibling of the message column under the same stack, so its walk adds the wrappers the
+    // list does not cover; it is bounded to the list's top so it can never move the fixed width above
+    // the stack (which would leave the send box tray as wide as the page).
+    const list = activeList();
+    let topmost = list ? walkUp(list) : null;
+    const glass = composeGlass();
+    if (glass) topmost = walkUp(glass, topmost) || topmost;
+    if (!marks.size || !topmost) return;
+    // The fixed width is applied at exactly one node; everything below it, including the chat column
+    // (which is shared by every mounted surface), only has to say 100%, so the two rules never fight
+    // over an element.
+    marks.set(topmost, 'col');
+    // Only the outer node is centred; inner nodes are already as wide as their parent. Hark's sidebar
+    // is an absolutely positioned gutter that takes no flow space, so auto margins centre the column
+    // over the whole viewport and leave unequal gaps around it. Centre it in the area that is
+    // actually left of the sidebar instead.
+    const parent = topmost.parentElement;
+    const sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
+    const parentRect = parent ? parent.getBoundingClientRect() : null;
+    let offset = null;
+    if (!sidebarCollapsed && sidebarRect && parentRect && sidebarRect.width >= 40 && parentRect.width > width) {
+      const parentStyle = getComputedStyle(parent);
+      const paddingLeft = parseFloat(parentStyle.paddingLeft) || 0;
+      const paddingRight = parseFloat(parentStyle.paddingRight) || 0;
+      const contentWidth = parentRect.width - paddingLeft - paddingRight;
+      const sidebarEdge = Math.max(0, Math.round(sidebarRect.right - parentRect.left - paddingLeft));
+      const usable = contentWidth - sidebarEdge;
+      if (usable > width) offset = sidebarEdge + Math.round((usable - width) / 2);
     }
-    if (!targets.size || !topmost) return;
-    for (const element of targets) {
-      setImportant(element, 'width', width + 'px');
-      setImportant(element, 'max-width', 'none');
-      setImportant(element, 'min-width', '0');
-      setImportant(element, 'box-sizing', 'border-box');
-    }
-    // Only the outer node is centred; inner nodes are already as wide as their parent.
-    if (topmost !== document.body) {
-      const parent = topmost.parentElement;
-      // Hark's sidebar is an absolutely positioned gutter that takes no flow space, so auto margins
-      // centre the column over the whole viewport and leave unequal gaps around it. Centre it in the
-      // area that is actually left of the sidebar instead.
-      const sidebar = pick('[data-testid="projects-column"]');
-      const sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
-      const parentRect = parent ? parent.getBoundingClientRect() : null;
-      let offset = null;
-      if (!sidebarCollapsed && sidebarRect && parentRect && sidebarRect.width >= 40 && parentRect.width > width) {
-        const parentStyle = getComputedStyle(parent);
-        const paddingLeft = parseFloat(parentStyle.paddingLeft) || 0;
-        const paddingRight = parseFloat(parentStyle.paddingRight) || 0;
-        const contentWidth = parentRect.width - paddingLeft - paddingRight;
-        const sidebarEdge = Math.max(0, Math.round(sidebarRect.right - parentRect.left - paddingLeft));
-        const usable = contentWidth - sidebarEdge;
-        if (usable > width) offset = sidebarEdge + Math.round((usable - width) / 2);
-      }
-      setImportant(topmost, 'margin-left', offset === null ? 'auto' : offset + 'px');
-      setImportant(topmost, 'margin-right', 'auto');
-      // Never use flex-basis here: in a column flex parent it would mean 1200px of *height*.
-      const parentStyle = parent ? getComputedStyle(parent) : null;
-      const rowFlex = parentStyle && parentStyle.display.includes('flex') && (parentStyle.flexDirection || 'row').startsWith('row');
-      if (rowFlex) setImportant(topmost, 'flex', `0 0 ${width}px`);
-      else topmost.style.removeProperty('flex');
-    }
-    // Everything above the stack keeps its natural size, but must not cap it.
-    let ancestor = topmost.parentElement;
-    const ancestors = [];
+    root.style.setProperty('--hark-col-ml', offset === null ? 'auto' : offset + 'px');
+    root.style.setProperty('--hark-col-mr', 'auto');
+    // Never a flex-basis in a column flexbox: there it would mean that many px of *height*, so the
+    // marker is only set when the parent really is a row flexbox.
+    const parentStyle = parent ? getComputedStyle(parent) : null;
+    const rowFlex = !!(parentStyle && parentStyle.display.includes('flex') && (parentStyle.flexDirection || 'row').startsWith('row'));
+    if (rowFlex) topmost.setAttribute('data-hark-colflex', '1');
+    else topmost.removeAttribute('data-hark-colflex');
+    if (columnTop && columnTop !== topmost) columnTop.removeAttribute('data-hark-colflex');
+    columnTop = topmost;
+    // Everything above the column keeps its natural size, but must not cap it.
+    let ancestor = parent;
     while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
-      setImportant(ancestor, 'max-width', 'none');
-      setImportant(ancestor, 'width', '100%');
-      ancestors.push(ancestor);
+      marks.set(ancestor, 'fill');
       ancestor = ancestor.parentElement;
     }
-    rememberColumnNodes(targets, ancestors, topmost);
+    applyComposerWidth(composerTarget, width, marks);
+    applyMarks(colMarks, marks);
     if (layoutDebug()) {
-      const list = pick('[data-testid="message-list"]');
       const stack = list ? list.firstElementChild : null;
       console.info('[布局] 应用列宽', {
         目标: width,
         根: String(topmost.className || '').slice(0, 40),
         实测: Math.round(topmost.getBoundingClientRect().width),
         可见: isShown(topmost),
-        节点数: targets.size,
+        标记数: marks.size,
         列表: list ? Math.round(list.getBoundingClientRect().width) : null,
         内层: stack ? Math.round(stack.getBoundingClientRect().width) : null,
+        消息宽: messageTarget,
       });
     }
-    applyComposerWidth(composerTarget, width);
     applyMessageWidth(messageTarget);
   }
 
-  // Hark re-renders and reuses these nodes across conversations, so a node that was part of the
-  // column chain a moment ago can end up elsewhere (or nowhere). Its inline width would then cap
-  // some other branch -- which is how a conversation that was never opened could come up already
-  // wide. Every node touched is remembered and stripped again as soon as it drops out.
-  let columnNodes = [];
-  let columnTop = null;
-  function rememberColumnNodes(targets, ancestors, topmost) {
-    const live = new Set([...targets, ...ancestors]);
-    for (const node of columnNodes) {
-      if (live.has(node)) continue;
-      for (const property of ['width', 'max-width', 'min-width', 'box-sizing', 'margin-left', 'margin-right', 'flex']) {
-        node.style.removeProperty(property);
-      }
-    }
-    columnNodes = [...live];
-    columnTop = topmost;
-  }
-
-  // React (and framer-motion's whole-attribute rewrites) can drop the inline widths at any time, and
-  // nothing would re-apply them until the next DOM change. The check measures the message list that
-  // is actually on screen -- after a conversation switch that is a different element from the one
-  // remembered here, so an identity check would miss it.
+  // React (and framer-motion's whole-attribute rewrites) can replace a marked node at any time, and
+  // nothing would re-apply it until the next DOM change. The check reads the column and the message
+  // list that are actually on screen -- after a conversation switch the list is a different element
+  // from the one remembered here, so an identity check would miss it -- and also verifies that the
+  // list still carries its marker, which is what catches a surface that was mounted between passes.
   setInterval(() => {
     if (!chatTarget) return;
     const viewport = document.documentElement.clientWidth || window.innerWidth || 0;
     const want = Math.round(Math.min(chatTarget, viewport));
-    const list = pick('[data-testid="message-list"]');
-    if (!list) return;
-    if (Math.abs(list.getBoundingClientRect().width - want) > 2) {
-      if (layoutDebug()) console.info('[布局] 自检：列表宽', Math.round(list.getBoundingClientRect().width), '目标', want, '→ 重新应用');
+    const column = pick('[data-testid="chat-column"]');
+    const list = activeList();
+    if (!column || !list) return;
+    const got = Math.round(column.getBoundingClientRect().width);
+    const marked = column.hasAttribute('data-hark-fill') && list.hasAttribute('data-hark-fill');
+    if (!marked || Math.abs(got - want) > 2) {
+      if (layoutDebug()) console.info('[布局] 自检：列宽', got, '目标', want, '标记', marked, '→ 重新应用');
       applyColumnWidth(chatTarget);
       return;
     }
@@ -762,7 +821,8 @@
     const testid = node.getAttribute('data-testid');
     const name = typeof node.className === 'string' ? node.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join('.') : '';
     const style = getComputedStyle(node);
-    return `<${node.tagName.toLowerCase()}${testid ? `[${testid}]` : ''}${name ? '.' + name : ''} 实测${Math.round(node.getBoundingClientRect().width)} 设${node.style.getPropertyValue('width') || '-'} display:${style.display} dir:${style.flexDirection}>`;
+    const mark = ['col', 'fill', 'msg', 'composer'].find((kind) => node.hasAttribute('data-hark-' + kind)) || '-';
+    return `<${node.tagName.toLowerCase()}${testid ? `[${testid}]` : ''}${name ? '.' + name : ''} 实测${Math.round(node.getBoundingClientRect().width)} 标${mark} display:${style.display} dir:${style.flexDirection}>`;
   }
 
   function describeMessages() {
@@ -791,7 +851,7 @@
       }
       const glass = chatInput();
       const card = pick('[data-testid="summary-reader"]');
-      const list = pick('[data-testid="message-list"]');
+      const list = activeList();
       const measured = [
         list ? `消息区 ${Math.round(list.getBoundingClientRect().width)}px` : '',
         glass ? `输入框 ${Math.round(glass.getBoundingClientRect().width)}px` : '',
@@ -913,7 +973,7 @@
     let enabled = false;
     try { enabled = localStorage.getItem('hark-scroll-debug') === '1'; } catch { enabled = false; }
     if (!enabled) return;
-    const list = pick('[data-testid="message-list"]');
+    const list = activeList();
     if (!list) return;
     const inner = list.firstElementChild;
     const style = getComputedStyle(list);
@@ -992,7 +1052,7 @@
     const align = getComputedStyle(text).alignSelf;
     if (align === 'flow-end' || align === 'flex-end' || align === 'end' || align === 'self-end') return 'user';
     if (align === 'flow-start' || align === 'flex-start' || align === 'start' || align === 'self-start') return 'assistant';
-    const list = pick('[data-testid="message-list"]');
+    const list = bubble.closest('[data-testid="message-list"]') || activeList();
     if (!list) return null;
     const listRect = list.getBoundingClientRect();
     const rect = bubble.getBoundingClientRect();
