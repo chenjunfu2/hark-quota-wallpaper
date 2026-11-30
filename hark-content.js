@@ -287,12 +287,14 @@
       scrollbar-color: rgba(148, 163, 184, 0.55) transparent !important;
     }
     /* Hark's virtual list keeps re-estimating the height of unmounted rows, so the scroller's
-       scrollHeight swings by ±2500px while scrolling. With scroll anchoring on, the browser bumps
-       scrollTop by the growth (to hold the view still), but when the rows are unmounted again the
-       growth is not undone, so scrollTop ends up past the new maximum and gets clamped -- the list
-       snaps to the very bottom. Hark sets overflow-anchor inline (none while pinned, auto while
-       reading), so this needs !important to keep anchoring off in both states. */
-    [data-testid="message-list"] {
+       scrollHeight swings by thousands of px while scrolling. Scroll anchoring is what keeps the
+       text under the cursor still while that happens, so it must stay on for wheel scrolling (Hark
+       writes overflow-anchor: auto itself while you are reading) -- turning it off unconditionally
+       made the content slide by the full height change instead, which is the "wheel scrolling jumps
+       around" report. It still has to be off while the thumb is being dragged, because there the
+       browser's compensation fights the drag and the list ends up clamped to the bottom. So the
+       override is gated on an interaction marker instead of being always on. */
+    html[data-hark-noanchor] [data-testid="message-list"] {
       overflow-anchor: none !important;
     }
     /* Sidebar collapse: hide the panel and the floating home button, leaving only our toggle. */
@@ -1016,6 +1018,42 @@
       logScroll();
     }, 250);
   }, true);
+
+  // Scroll anchoring is switched off only while the scrollbar is being dragged (see the stylesheet
+  // note); the tail keeps it off for the moment after the release, which is when the virtualiser
+  // settles the rows it mounted during the drag. A pointer press anywhere in the list also counts:
+  // a native scrollbar press targets the scroller itself, so there is no cheaper discriminator.
+  const NO_ANCHOR_TAIL = 500;
+  let noAnchorTimer = 0;
+  function holdNoAnchor() {
+    clearTimeout(noAnchorTimer);
+    noAnchorTimer = 0;
+    document.documentElement.setAttribute('data-hark-noanchor', '');
+  }
+  function releaseNoAnchor() {
+    clearTimeout(noAnchorTimer);
+    noAnchorTimer = setTimeout(() => {
+      noAnchorTimer = 0;
+      document.documentElement.removeAttribute('data-hark-noanchor');
+    }, NO_ANCHOR_TAIL);
+  }
+  const insideList = (node) => !!node && typeof node.closest === 'function' && !!node.closest('[data-testid="message-list"]');
+  document.addEventListener('pointerdown', (event) => {
+    if (insideList(event.target)) holdNoAnchor();
+  }, true);
+  document.addEventListener('mousedown', (event) => {
+    if (insideList(event.target)) holdNoAnchor();
+  }, true);
+  document.addEventListener('pointerup', releaseNoAnchor, true);
+  document.addEventListener('pointercancel', releaseNoAnchor, true);
+  // Safety net: a release that happens outside the window never reaches pointerup here, but the next
+  // bare pointer move proves the button is gone.
+  document.addEventListener('pointermove', (event) => {
+    if (event.buttons === 0 && noAnchorTimer === 0 && document.documentElement.hasAttribute('data-hark-noanchor')) {
+      releaseNoAnchor();
+    }
+  }, { capture: true, passive: true });
+  window.addEventListener('blur', releaseNoAnchor);
 
   // Hark animates its sky/background with the real clock. The MAIN-world observer hooks window.hark
   // and keeps the scene at a fixed hour when this is enabled.
