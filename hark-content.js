@@ -197,6 +197,15 @@
       scrollbar-width: thin !important;
       scrollbar-color: rgba(148, 163, 184, 0.55) transparent !important;
     }
+    /* Hark's virtual list keeps re-estimating the height of unmounted rows, so the scroller's
+       scrollHeight swings by ±2500px while scrolling. With scroll anchoring on, the browser bumps
+       scrollTop by the growth (to hold the view still), but when the rows are unmounted again the
+       growth is not undone, so scrollTop ends up past the new maximum and gets clamped -- the list
+       snaps to the very bottom. Hark sets overflow-anchor inline (none while pinned, auto while
+       reading), so this needs !important to keep anchoring off in both states. */
+    [data-testid="message-list"] {
+      overflow-anchor: none !important;
+    }
     /* Sidebar collapse: hide the panel and the floating home button, leaving only our toggle. */
     html[data-hark-sidebar-collapsed] [data-testid="projects-column"],
     html[data-hark-sidebar-collapsed] [aria-label="主页"] {
