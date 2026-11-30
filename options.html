@@ -11,7 +11,7 @@
     <img src="icons/hark-switch.svg" alt="" width="36" height="36">
     <div class="top-text">
       <h1>Hark 额度与壁纸</h1>
-      <p class="muted">只读查看当前账号。不切换账号、不保存密码、不自动续期、不自动过验证码。</p>
+      <p class="muted">只读查看当前登录账号的额度与项目，并管理页面壁纸与界面微调。</p>
     </div>
   </header>
 
@@ -220,7 +220,7 @@
       <h2>说明</h2>
       <ul>
         <li>只读取当前登录账号的额度与项目，不读写其他账号，不保存密码。</li>
-        <li>不修改任何发往 Hark 的请求内容（原版会改写创建项目的时区，本版已移除）。</li>
+        <li>不修改任何发往 Hark 的请求内容。</li>
         <li>权限只有 storage、cookies（仅用于判断账号是否发生变化）、tabs、alarms、unlimitedStorage。</li>
         <li>数据只保存在本机 <code>chrome.storage.local</code>，不向任何第三方发送。</li>
         <li>本页与 Hark 页面内的额度悬浮窗使用同一份缓存，刷新后两边同时更新。</li>
