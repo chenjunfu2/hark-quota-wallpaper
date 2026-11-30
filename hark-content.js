@@ -512,14 +512,14 @@
   // removed again. Inline values are deliberately not used: framer-motion rewrites whole style
   // attributes here and silently dropped them.
   let composerPointerNodes = [];
-  function applyComposerPointer(pill) {
+  function applyComposerPointer(pills) {
     const next = [];
-    if (pill) {
+    for (const pill of pills) {
       let node = pill.parentElement;
       for (let depth = 0; node && node !== document.body && node !== document.documentElement && depth < 10; depth += 1) {
         const position = getComputedStyle(node).position;
         if (position === 'absolute' || position === 'fixed') break; // the composer tray itself
-        next.push(node);
+        if (!next.includes(node)) next.push(node);
         node = node.parentElement;
       }
     }
@@ -532,39 +532,46 @@
 
   // `marks` is the map the column pass is building; the composer nodes are part of the same chain, so
   // they are collected into it and applied together (one sweep, no rule can outlive its node).
+  // Every mounted surface has its own send box. Marking all of them (instead of only the one that a
+  // querySelector happens to return) is what removes the delay after a conversation switch: the box
+  // of the surface that is being mounted is already the right width in its first frame.
   function applyComposerWidth(width, columnWidth, marks) {
-    const pill = pick('[data-composer-pill]');
-    const anchor = composeGlass() || pill || chatInput();
-    if (!anchor) return;
-    const column = pick('[data-testid="chat-column"]');
     const own = marks || new Map();
+    const column = pick('[data-testid="chat-column"]');
     const fill = (node) => {
       if (node && own.get(node) !== 'col' && !node.hasAttribute('data-hark-col')) own.set(node, 'fill');
     };
-    let node = anchor;
-    for (let depth = 0; node && node !== column && node !== document.body && node !== document.documentElement && depth < 12; depth += 1) {
-      // Stop below the row that also holds the chat column: that row carries the column width, and
-      // making it 100% would undo it (the send box is a sibling of the column, not a descendant, so
-      // this walk used to run all the way up the page).
-      if (column && node !== column && node.contains(column)) break;
-      fill(node);
-      node = node.parentElement;
+    const chain = (anchor) => {
+      let node = anchor;
+      for (let depth = 0; node && node !== column && node !== document.body && node !== document.documentElement && depth < 12; depth += 1) {
+        // Stop below the row that also holds the chat column: that row carries the column width, and
+        // making it 100% would undo it (the send box is a sibling of the column, not a descendant, so
+        // this walk used to run all the way up the page).
+        if (column && node !== column && node.contains(column)) break;
+        fill(node);
+        node = node.parentElement;
+      }
+    };
+    const pills = [...document.querySelectorAll('[data-composer-pill]')];
+    const target = width ? Math.max(240, Math.min(width, columnWidth || width)) : 0;
+    document.documentElement.style.setProperty('--hark-composer-w', target ? target + 'px' : '100%');
+    for (const pill of pills) {
+      chain(pill);
+      // The wrapper of the pill holds the painted background and the pill content side by side.
+      const host = pill.parentElement;
+      if (!host) continue;
+      fill(host);
+      if (target && own.get(host) !== 'col' && !host.hasAttribute('data-hark-col')) own.set(host, 'composer');
     }
-    // The wrapper of the pill holds the painted background and the pill content side by side.
-    const fromPill = pill && pill.parentElement && pill.parentElement !== document.body ? pill.parentElement : null;
-    const host = fromPill || composerRow(anchor) || anchor.parentElement;
-    if (!host) return;
-    fill(host);
-    if (width && !host.hasAttribute('data-hark-col')) own.set(host, 'composer');
+    const anchor = pills.length ? null : (composeGlass() || chatInput());
+    if (anchor) chain(anchor);
     // The composer tray spans the whole column while the pill inside it is narrower, so the empty
     // strips beside the pill sat on top of the message scroller and swallowed pointer events: the
     // bottom ~90px of the scrollbar could not be grabbed. Handing the tray to the scroller (none)
-    // and keeping only the pill interactive fixes that with two nodes, both restored on the next
+    // and keeping only the pill interactive fixes that with a few nodes, all restored on the next
     // pass -- this is the bounded version of the earlier attempt that walked up to the page root
     // and killed every pointer event on the page.
-    applyComposerPointer(pill);
-    const target = width ? Math.max(240, Math.min(width, columnWidth || width)) : 0;
-    document.documentElement.style.setProperty('--hark-composer-w', target ? target + 'px' : '100%');
+    applyComposerPointer(pills);
     if (!marks) applyMarks(colMarks, own);
   }
 
@@ -587,13 +594,14 @@
   // Hark does not expose test ids for bubbles or summary cards ("message-bubble" / "summary-card"
   // are gone), but every rounded surface is painted by a [data-continuous-fill] span whose parent is
   // the block itself. That is the structure-independent anchor used here.
-  function messageBlocks(scope) {
-    const list = activeList();
+  function messageBlocks(list, scope) {
     const sidebar = pick('[data-testid="projects-column"]');
     const input = pick('[data-testid="chat-input"]');
     const pill = pick('[data-composer-pill]');
     const blocks = [];
-    (scope || document).querySelectorAll('[data-continuous-fill]').forEach((fill) => {
+    // Scoped to the list (or to the freshly mounted row) rather than to the whole document: there are
+    // several surfaces mounted at once, so a document-wide scan per list would be paid three times.
+    (scope || list || document).querySelectorAll('[data-continuous-fill]').forEach((fill) => {
       const block = fill.parentElement;
       if (!block || block === list || blocks.includes(block)) return;
       // Only blocks inside the message list are messages. The send box paints its pill through the
@@ -616,28 +624,34 @@
   // `scope` limits the pass to freshly mounted rows, so a row that appears while scrolling history
   // can be sized in the same task instead of at the next debounced scan. Returns false when a row
   // could not be reached from the message list (layout not ready), which is the signal to retry.
+  // Every mounted list is processed, not just the one that is on screen right now: on a conversation
+  // switch the incoming surface is already mounted while the outgoing one is still the first match,
+  // and waiting for it to become "the" list is exactly the visible delay between the narrow first
+  // frame and the widened one.
   function applyMessageWidth(percent, scope) {
     const share = Math.min(100, Math.max(40, percent || 100));
     document.documentElement.style.setProperty('--hark-msg-pct', share + '%');
-    const list = activeList();
-    if (!list) return false;
+    const lists = [...document.querySelectorAll('[data-testid="message-list"]')];
+    if (!lists.length) return false;
     const marks = new Map();
-    marks.set(list, 'fill');
     let complete = true;
-    // Fill every wrapper between the block and the message list. No depth cap: a single wrapper left
-    // at its natural width caps the whole chain (Hark pads one of them by 128px per side).
-    for (const block of messageBlocks(scope)) {
-      marks.set(block, 'msg');
-      let node = block.parentElement;
-      while (node && node !== list) {
-        if (node.hasAttribute('data-hark-col')) {
-          complete = false;
-          break;
+    for (const list of lists) {
+      marks.set(list, 'fill');
+      // Fill every wrapper between the block and the message list. No depth cap: a single wrapper
+      // left at its natural width caps the whole chain (Hark pads one of them by 128px per side).
+      for (const block of messageBlocks(list, scope)) {
+        marks.set(block, 'msg');
+        let node = block.parentElement;
+        while (node && node !== list) {
+          if (node.hasAttribute('data-hark-col')) {
+            complete = false;
+            break;
+          }
+          marks.set(node, 'fill');
+          node = node.parentElement;
         }
-        marks.set(node, 'fill');
-        node = node.parentElement;
+        if (node !== list) complete = false;
       }
-      if (node !== list) complete = false;
     }
     // A scoped pass only adds marks; only a full pass clears what dropped out.
     applyMarks(msgMarks, marks, !scope);
@@ -826,7 +840,7 @@
   }
 
   function describeMessages() {
-    const blocks = messageBlocks();
+    const blocks = messageBlocks(activeList());
     if (!blocks.length) return '';
     const block = blocks[0];
     const parts = [describeNode(block)];
