@@ -440,10 +440,27 @@
     }
     // Only the outer node is centred; inner nodes are already as wide as their parent.
     if (topmost !== document.body) {
-      setImportant(topmost, 'margin-left', 'auto');
+      const parent = topmost.parentElement;
+      // Hark's sidebar is an absolutely positioned gutter that takes no flow space, so auto margins
+      // centre the column over the whole viewport and leave unequal gaps around it. Centre it in the
+      // area that is actually left of the sidebar instead.
+      const sidebar = document.querySelector('[data-testid="projects-column"]');
+      const sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
+      const parentRect = parent ? parent.getBoundingClientRect() : null;
+      let offset = null;
+      if (sidebarRect && parentRect && sidebarRect.width >= 40 && parentRect.width > width) {
+        const parentStyle = getComputedStyle(parent);
+        const paddingLeft = parseFloat(parentStyle.paddingLeft) || 0;
+        const paddingRight = parseFloat(parentStyle.paddingRight) || 0;
+        const contentWidth = parentRect.width - paddingLeft - paddingRight;
+        const sidebarEdge = Math.max(0, Math.round(sidebarRect.right - parentRect.left - paddingLeft));
+        const usable = contentWidth - sidebarEdge;
+        if (usable > width) offset = sidebarEdge + Math.round((usable - width) / 2);
+      }
+      setImportant(topmost, 'margin-left', offset === null ? 'auto' : offset + 'px');
       setImportant(topmost, 'margin-right', 'auto');
       // Never use flex-basis here: in a column flex parent it would mean 1200px of *height*.
-      const parentStyle = topmost.parentElement ? getComputedStyle(topmost.parentElement) : null;
+      const parentStyle = parent ? getComputedStyle(parent) : null;
       const rowFlex = parentStyle && parentStyle.display.includes('flex') && (parentStyle.flexDirection || 'row').startsWith('row');
       if (rowFlex) setImportant(topmost, 'flex', `0 0 ${width}px`);
       else topmost.style.removeProperty('flex');
