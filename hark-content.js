@@ -90,6 +90,13 @@
     html[data-hark-composer-bg] [data-composer-glass] [data-continuous-fill] {
       background: var(--hark-composer-bg) !important;
     }
+    /* The send box frosts everything behind it with a 50px backdrop blur (--continuous-backdrop),
+       which reads as a grey smudge over the wallpaper and the last message. Keep the tint, drop the
+       blur. */
+    [data-composer-glass] {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
     html[data-hark-composer-border] [data-composer-glass] [data-continuous-stroke] {
       background: var(--hark-composer-border) !important;
     }
@@ -356,18 +363,6 @@
     host.style.removeProperty('margin-left');
     host.style.removeProperty('margin-right');
     host.style.removeProperty('flex');
-    // The composer tray spans the whole column and sits over the bottom of the message list, so it
-    // swallows clicks on the scrollbar there. Make everything between the pill and the *container of
-    // the column* click-through (never the column's own container, that would kill the whole page)
-    // and keep only the pill itself (and its controls) interactive.
-    setImportant(host, 'pointer-events', 'auto');
-    let tray = host.parentElement;
-    for (let depth = 0; tray && tray !== document.body && tray !== document.documentElement && depth < 12; depth += 1) {
-      if (tray === column) break;
-      if (column && tray.contains(column)) break;
-      setImportant(tray, 'pointer-events', 'none');
-      tray = tray.parentElement;
-    }
     if (!width) return;
     const available = Math.round(host.getBoundingClientRect().width);
     if (!available) return;
