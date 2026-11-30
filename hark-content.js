@@ -97,6 +97,12 @@
       backdrop-filter: none !important;
       -webkit-backdrop-filter: none !important;
     }
+    /* Same treatment for the 聊天 / 项目 switcher pill in the top bar; matched by its two direct
+       tab children instead of the hashed class. */
+    :has(> [aria-label="聊天"]):has(> [aria-label="项目"]) {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
     html[data-hark-composer-border] [data-composer-glass] [data-continuous-stroke] {
       background: var(--hark-composer-border) !important;
     }
