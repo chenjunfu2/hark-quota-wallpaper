@@ -129,6 +129,13 @@
     [data-testid="projects-column"] :is(div, span, button, p, a) {
       color: var(--hark-sidebar-text) !important;
     }
+    /* Hark caps the scrolling content stack at 768px and pads it by up to 128px per side, so the
+       conversation stays narrow no matter how wide the column is. The stack is the only child of the
+       list that directly holds rows; matched structurally so the hashed class does not matter. */
+    [data-testid="message-list"] :has(> [data-row-slot]) {
+      max-width: none !important;
+      width: 100% !important;
+    }
     /* Which side a bubble sits on is decided at runtime (align-self: flex-end = yours) and written
        as data-hark-role, because the hashed row classes that used to be used for this are layout
        utilities and move between releases -- that is what made user messages take the assistant
@@ -626,12 +633,16 @@
     }
     rememberColumnNodes(targets, ancestors, topmost);
     if (layoutDebug()) {
+      const list = pick('[data-testid="message-list"]');
+      const stack = list ? list.firstElementChild : null;
       console.info('[布局] 应用列宽', {
         目标: width,
         根: String(topmost.className || '').slice(0, 40),
         实测: Math.round(topmost.getBoundingClientRect().width),
         可见: isShown(topmost),
         节点数: targets.size,
+        列表: list ? Math.round(list.getBoundingClientRect().width) : null,
+        内层: stack ? Math.round(stack.getBoundingClientRect().width) : null,
       });
     }
     applyComposerWidth(composerTarget, width);
@@ -916,8 +927,13 @@
     const listRect = list ? list.getBoundingClientRect() : null;
     for (const bubble of document.querySelectorAll('[data-testid="message-bubble"]')) {
       const text = bubble.querySelector('[data-testid="message-text"]') || bubble;
+      // Chrome reports the computed value of `align-self: flex-end` as `flow-end` (and flex-start as
+      // flow-start), so both spellings have to be accepted -- matching only flex-end silently sent
+      // every bubble to the assistant palette.
       const align = getComputedStyle(text).alignSelf;
-      let role = align === 'flex-end' ? 'user' : align === 'flex-start' ? 'assistant' : null;
+      const userSide = align === 'flow-end' || align === 'flex-end' || align === 'end' || align === 'self-end';
+      const assistantSide = align === 'flow-start' || align === 'flex-start' || align === 'start' || align === 'self-start';
+      let role = userSide ? 'user' : assistantSide ? 'assistant' : null;
       if (!role && listRect) {
         const rect = bubble.getBoundingClientRect();
         if (rect.width > 0 && rect.width < listRect.width - 24) {
