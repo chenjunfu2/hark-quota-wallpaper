@@ -500,13 +500,13 @@
   // Hark does not expose test ids for bubbles or summary cards ("message-bubble" / "summary-card"
   // are gone), but every rounded surface is painted by a [data-continuous-fill] span whose parent is
   // the block itself. That is the structure-independent anchor used here.
-  function messageBlocks() {
+  function messageBlocks(scope) {
     const list = pick('[data-testid="message-list"]');
     const sidebar = pick('[data-testid="projects-column"]');
     const input = pick('[data-testid="chat-input"]');
     const pill = pick('[data-composer-pill]');
     const blocks = [];
-    document.querySelectorAll('[data-continuous-fill]').forEach((fill) => {
+    (scope || document).querySelectorAll('[data-continuous-fill]').forEach((fill) => {
       const block = fill.parentElement;
       if (!block || block === list || blocks.includes(block)) return;
       // Only blocks inside the message list are messages. The send box paints its pill through the
@@ -526,16 +526,18 @@
     return blocks;
   }
 
-  function applyMessageWidth(percent) {
+  // `scope` limits the pass to freshly mounted rows, so a row that appears while scrolling history
+  // can be sized in the same task instead of at the next debounced scan. Returns false when some host
+  // could not be measured yet (layout not ready), which is the signal to retry.
+  function applyMessageWidth(percent, scope) {
     const share = Math.min(100, Math.max(40, percent || 100));
     const list = pick('[data-testid="message-list"]');
-    if (list) {
-      setImportant(list, 'width', '100%');
-      setImportant(list, 'max-width', 'none');
-      setImportant(list, 'min-width', '0');
-    }
+    if (!list) return false;
+    setImportant(list, 'width', '100%');
+    setImportant(list, 'max-width', 'none');
+    setImportant(list, 'min-width', '0');
     const items = [];
-    for (const block of messageBlocks()) {
+    for (const block of messageBlocks(scope)) {
       setImportant(block, 'max-width', 'none');
       setImportant(block, 'box-sizing', 'border-box');
       // Fill every wrapper between the block and the message list. No depth cap: a single wrapper
@@ -549,16 +551,18 @@
       }
       if (block.parentElement) items.push({ block, host: block.parentElement });
     }
-    if (!items.length) return;
+    if (!items.length) return true;
     // Measure every host after the stretch, then write once. The host is already 100% of its own
     // parent, so its measured width is the real usable width (column 1020 → usable 764/988).
     // Deriving the width from the column instead overhung the container and clipped the right edge.
     const hosts = new Set(items.map((item) => item.host));
     const widths = new Map();
     for (const host of hosts) widths.set(host, host.getBoundingClientRect().width);
+    let measured = 0;
     for (const { block, host } of items) {
       const available = widths.get(host) || 0;
       if (!available) continue;
+      measured += 1;
       const target = Math.round((available * share) / 100);
       // A flex-grow item ignores `width`; the basis is what actually decides its size.
       const parentStyle = getComputedStyle(host);
@@ -567,6 +571,36 @@
       }
       setImportant(block, 'width', target + 'px');
     }
+    return measured === items.length;
+  }
+
+  // Re-applies the message width until every host could be measured. Right after a conversation
+  // switch the new rows are mounted before layout settles, a single pass then reads 0 and would leave
+  // the whole conversation at Hark's default width -- which is exactly what used to happen. The
+  // coalescing frame runs before paint, so a row mounted while scrolling history is sized in the same
+  // frame instead of snapping a moment later.
+  let messageWidthFrame = 0;
+  let messageWidthTimer = 0;
+  let messageWidthTries = 0;
+  function scheduleMessageWidth(delay) {
+    if (delay) {
+      if (messageWidthTimer) return;
+      messageWidthTimer = setTimeout(() => {
+        messageWidthTimer = 0;
+        scheduleMessageWidth();
+      }, delay);
+      return;
+    }
+    if (messageWidthFrame) return;
+    messageWidthFrame = requestAnimationFrame(() => {
+      messageWidthFrame = 0;
+      if (applyMessageWidth(messageTarget)) {
+        messageWidthTries = 0;
+        return;
+      }
+      messageWidthTries += 1;
+      if (messageWidthTries < 6) scheduleMessageWidth(120);
+    });
   }
 
   function applyColumnWidth(px) {
@@ -680,6 +714,26 @@
     if (Math.abs(list.getBoundingClientRect().width - want) > 2) {
       if (layoutDebug()) console.info('[布局] 自检：列表宽', Math.round(list.getBoundingClientRect().width), '目标', want, '→ 重新应用');
       applyColumnWidth(chatTarget);
+      return;
+    }
+    // The column can be right while the messages inside it are still at Hark's default width, so the
+    // share is checked on a sample: a block whose width is nowhere near its host's share means the
+    // last pass ran before layout settled.
+    const sample = [...list.querySelectorAll('[data-testid="message-text"]')]
+      .filter((block) => isShown(block))
+      .slice(0, 3);
+    const share = Math.min(100, Math.max(40, messageTarget || 100)) / 100;
+    for (const block of sample) {
+      const host = block.parentElement;
+      if (!host) continue;
+      const hostWidth = host.getBoundingClientRect().width;
+      const blockWidth = block.getBoundingClientRect().width;
+      if (!hostWidth || !blockWidth) continue;
+      if (Math.abs(blockWidth - hostWidth * share) > 8) {
+        if (layoutDebug()) console.info('[布局] 自检：气泡宽', Math.round(blockWidth), '应为', Math.round(hostWidth * share), '→ 重新应用');
+        scheduleMessageWidth();
+        break;
+      }
     }
   }, 700);
 
@@ -1026,6 +1080,12 @@
         if (typeof node.matches === 'function' && node.matches('[data-testid="message-bubble"]')) tagBubble(node);
         if (typeof node.querySelectorAll === 'function') {
           for (const bubble of node.querySelectorAll('[data-testid="message-bubble"]')) tagBubble(bubble);
+        }
+        // A row mounted while scrolling history (or a whole thread mounted after a switch) has to be
+        // sized in this frame, not at the next debounced scan, or it paints at Hark's default width.
+        if (typeof node.matches === 'function' &&
+            (node.matches('[data-row-slot]') || node.querySelector('[data-row-slot]'))) {
+          scheduleMessageWidth();
         }
       }
     }
