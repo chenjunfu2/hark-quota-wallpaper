@@ -1,13 +1,11 @@
 // Content fix, independent of the quota widget:
 // - keep fenced code blocks on one line per source line (with a visible horizontal scrollbar);
-// - widen the summary card: 840px on lists, 960px on a project page;
-// - let the user give the sidebar, message bubbles and cards their own background colour.
-// Width changes are scoped to the card classes only. Matching layout ancestors (e.g. via
-// :has(pre)) pushes Hark's sidebar and message column out of place.
+// - apply the layout settings (chat column, opened card, send box, bubble/summary share) by measuring
+//   the live DOM, because Hark's class names are hashes that change between releases;
+// - let the user give the sidebar, message bubbles and cards their own colours.
 (() => {
   const CODE_SELECTOR = 'pre, [class*="whitespace-pre"], [class*="break-all"]';
   const INTERFACE_KEY = 'hark-switch.interface';
-  const touched = new Map();
   const UI_DEFAULTS = {
     sidebar: { color: '#0f172a', alpha: 0.55, text: '' },
     // Bubbles are transparent on Hark by default; only paint them when the user raises alpha.
@@ -18,8 +16,7 @@
     cardClosed: { color: '#1e293b', alpha: 0, text: '' },
     composer: { color: '#1e293b', alpha: 0, text: '', border: '' },
   };
-  // Hark marks the user's own message rows with this class; assistant rows lack it.
-  const USER_ROW_SELECTOR = '._1rkfhlb7';
+  // Entries whose background is painted through [data-continuous-fill] instead of the element itself.
   const BUBBLE_KEYS = new Set(['bubbleUser', 'bubbleAssistant', 'cardPreview', 'cardClosed', 'composer']);
 
   // Injected late (after Hark's own stylesheets) so same-specificity !important rules win.
@@ -520,7 +517,6 @@
     composerTarget = composerWidth;
     messageTarget = messageWidth;
     const root = document.documentElement;
-    root.style.setProperty('--hark-chat-width', chatWidth + 'px');
     root.style.setProperty('--hark-card-width', cardWidth + 'px');
     applyColumnWidth(chatWidth);
     if (chatWidth !== lastChatWidth || composerWidth !== lastComposerWidth || messageWidth !== lastMessageWidth) {
@@ -551,17 +547,7 @@
     if (area === 'local' && changes[SKY_KEY]) applySky(changes[SKY_KEY].newValue);
   });
 
-  function remember(element, property) {
-    let record = touched.get(element);
-    if (!record) {
-      record = {};
-      touched.set(element, record);
-    }
-    if (!(property in record)) record[property] = element.style.getPropertyValue(property);
-  }
-
   function force(element, property, value) {
-    remember(element, property);
     if (element.style.getPropertyValue(property) === value && element.style.getPropertyPriority(property) === 'important') return;
     element.style.setProperty(property, value, 'important');
   }
@@ -585,11 +571,6 @@
     });
   }
 
-  function syncRoute() {
-    const project = typeof location !== 'undefined' && location.pathname.startsWith('/project/');
-    document.documentElement?.toggleAttribute('data-hark-project', project);
-  }
-
   let timer = 0;
   let currentInterface = null;
 
@@ -605,7 +586,6 @@
   }
 
   function scan() {
-    syncRoute();
     document.querySelectorAll(CODE_SELECTOR).forEach((element) => {
       if (isCodeBlock(element)) fix(element);
     });
