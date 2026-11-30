@@ -7,6 +7,7 @@ Chrome MV3 扩展：在 hark.com 上以只读方式查看当前登录账号的�
 - **额度**：每日额度与额度池的余量、进度、重置倒计时；设置页和工具栏弹窗都能看。
 - **项目**：当前登录账号的项目列表。
 - **页面悬浮窗**：常驻 hark.com 页面的额度卡片，可拖拽、可折叠，`Alt+Q` 打开工具栏弹窗。
+- **侧栏折叠**：侧栏右侧边缘注入折叠按钮，收起后窗口左上角留下展开按钮；折叠状态会记住。
 - **壁纸**：必应每日、自定义网址、本地上传、纯色、Wallhaven 收藏轮播，可调暗与模糊。
 - **界面配色**：侧栏、侧栏对话、用户气泡、AI 气泡、卡片、卡片摘要、发送区，各自可设底色、透明度、文字颜色。
 - **布局**：聊天区宽度、打开卡片宽度/高度、输入框宽度、气泡与摘要的宽度占比。
@@ -59,6 +60,16 @@ host 权限只保留 `hark.com` / `*.hark.com`、`cn.bing.com`、`wallhaven.cc`�
 - 折叠：标题栏右侧 `−` 折叠成一行，卡片宽度收缩到内容宽（绿点 +「额度」+ 按钮），展开后恢复 260 px。标题栏的拖拽捕获不会吞掉按钮点击。
 - 数据来源：先请求后台 `page-quota`，之后由 `quota-observer.js` 的页面观察事件增量更新；与设置页、弹窗共用同一份缓存。
 
+## 侧栏
+
+Hark 的侧栏是 `position: absolute` 的固定面板（`width: calc((100vw - 768px)/2)`），本身没有折叠控件。本扩展补上：
+
+- 折叠按钮注入到 `<body>`（`#hark-sidebar-toggle`），所以 React 重渲染侧栏不会把它删掉；位置每次 `scan()` 重算：展开状态贴在侧栏面板右边缘、与左上角「主页」按钮同一垂直中线（不是紧挨主页图标），悬停提示「收起侧边栏」。
+- 点击后侧栏面板与「主页」一起隐藏（`html[data-hark-sidebar-collapsed]`），窗口左上角留下同一个按钮用于展开，提示「展开侧边栏」；折叠时按钮带一层同色淡底，避免落在壁纸上不可见。
+- 状态存 `chrome.storage.local` 的 `hark-switch.sidebar`（`{ collapsed }`），刷新/新标签页保持一致。
+- 布局联动：展开时聊天列在「侧栏右侧的剩余空间」里居中（左右留白相等）；折叠时改为在**整个视口**里居中。
+- `z-index: 900`：在 Hark 的侧栏/输入框/遮罩（0/20/50）之上、对话框（1000）之下，所以打开摘要卡片时会把它盖住。
+
 ## 背景与壁纸
 
 设置页提供六种模式：
@@ -79,6 +90,7 @@ host 权限只保留 `hark.com` / `*.hark.com`、`cn.bing.com`、`wallhaven.cc`�
 `hark-content.css` / `hark-content.js` 两层覆盖：
 
 - 代码块不换行、横向滚动，并显式绘制 8px 横向滚动条（Hark 全局隐藏了滚动条，否则超长代码看起来像被裁切）。
+- 消息区滚动条：Hark 给 `[data-testid="message-list"]` 写了 `scrollbar-width: none` + `::-webkit-scrollbar { display: none }`，本扩展用 `scrollbar-width: thin` + `scrollbar-color`（同款 slate 灰）把它恢复成细滚动条。
 - `hark-content.js` 在页面样式之后注入 `<style>`，用同特异性 `!important` 压过站点样式：
   - **打开卡片宽度**：真正限制它的是外层容器 `[data-testid="summary-reader"]`（Hark 固定 ~720px），只改内层 `._1v8i1ba8` 会“改大无效、改小一圈白边”。现在把 reader 的 `width` / `max-width` 设成「打开卡片宽度」（上限 92vw），内层 `._1v8i1ba8` 用 `width: 100%`。
   - **打开卡片高度**：reader 本身是 `position: fixed` + `top: 140px` + `bottom: 24px`，那 140px 是给顶部一条只显示「摘要」两个字的固定工具栏留的空白。现在把 `top`/`bottom` 都设成 0 让它从顶到底铺满，并把 `[data-testid="overlay-top-bar"]` 里的标题文字用 `visibility: hidden` 藏掉（不能用 `display: none`，否则会掉出网格、把「更多」按钮挤到中间）；关闭 ✕ 和「更多」在窗口左右边缘、位于居中卡片之外，仍然可点。

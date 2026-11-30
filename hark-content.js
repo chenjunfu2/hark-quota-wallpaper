@@ -178,6 +178,54 @@
     :is(._1v8i1ba8, ._1v8i1baa) :is(p, span, li, h1, h2, h3, h4, strong, em, a) {
       color: var(--hark-card-text) !important;
     }
+    /* Hark hides the message scroller's scrollbar; bring back a thin one so the position of the
+       reading position is visible, in the same slate tone as the code-block scrollbars. */
+    [data-testid="message-list"] {
+      scrollbar-width: thin !important;
+      scrollbar-color: rgba(148, 163, 184, 0.55) transparent !important;
+    }
+    /* Sidebar collapse: hide the panel and the floating home button, leaving only our toggle. */
+    html[data-hark-sidebar-collapsed] [data-testid="projects-column"],
+    html[data-hark-sidebar-collapsed] [aria-label="主页"] {
+      display: none !important;
+    }
+    /* The toggle is injected into <body> so React re-renders of the sidebar cannot remove it. Its
+       z-index sits above Hark's chrome (sidebar 0, composer 20, overlays 50) but below its dialogs
+       (1000), so an open summary card still covers it. */
+    #hark-sidebar-toggle {
+      position: fixed;
+      width: 28px;
+      height: 28px;
+      display: grid;
+      place-items: center;
+      padding: 0;
+      border: 0;
+      border-radius: 8px;
+      background: var(--hark-toggle-bg, transparent);
+      color: var(--hark-sidebar-text, #0f1115);
+      cursor: pointer;
+      z-index: 900;
+      opacity: 0.6;
+      transition: background-color 0.15s ease, opacity 0.15s ease;
+    }
+    #hark-sidebar-toggle:hover {
+      opacity: 1;
+      background: color-mix(in srgb, currentColor 10%, var(--hark-toggle-bg, transparent));
+    }
+    #hark-sidebar-toggle:focus-visible {
+      outline: 2px solid color-mix(in srgb, currentColor 40%, transparent);
+      outline-offset: 2px;
+    }
+    #hark-sidebar-toggle svg {
+      width: 16px;
+      height: 16px;
+      display: block;
+    }
+    /* Collapsed: the button floats over the wallpaper instead of the sidebar, so give it a soft
+       panel-coloured pill to stay readable on any background. */
+    html[data-hark-sidebar-collapsed] {
+      --hark-toggle-bg: color-mix(in srgb, var(--hark-sidebar-bg, #f9fafb) 88%, transparent);
+    }
   `;
   (document.head || document.documentElement).append(injected);
 
@@ -448,7 +496,7 @@
       const sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
       const parentRect = parent ? parent.getBoundingClientRect() : null;
       let offset = null;
-      if (sidebarRect && parentRect && sidebarRect.width >= 40 && parentRect.width > width) {
+      if (!sidebarCollapsed && sidebarRect && parentRect && sidebarRect.width >= 40 && parentRect.width > width) {
         const parentStyle = getComputedStyle(parent);
         const paddingLeft = parseFloat(parentStyle.paddingLeft) || 0;
         const paddingRight = parseFloat(parentStyle.paddingRight) || 0;
@@ -559,6 +607,74 @@
     if (area === 'local' && changes[LAYOUT_KEY]) applyLayout(changes[LAYOUT_KEY].newValue);
   });
 
+  // Sidebar collapse. Hark's sidebar is a fixed absolute panel with no toggle of its own, so the
+  // button is injected into <body> (React re-renders of the sidebar cannot remove it) and the state
+  // lives in chrome.storage.local so it survives reloads.
+  const SIDEBAR_KEY = 'hark-switch.sidebar';
+  const TOGGLE_ID = 'hark-sidebar-toggle';
+  const TOGGLE_SIZE = 28;
+  const TOGGLE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path fill-rule="evenodd" clip-rule="evenodd" d="M9.67272 0.522841C10.8339 0.522841 11.76 0.522714 12.4963 0.602493C13.2453 0.683657 13.8789 0.854248 14.4264 1.25197C14.7504 1.48739 15.0355 1.77247 15.2709 2.0965C15.6686 2.64394 15.8392 3.27758 15.9204 4.02655C16.0002 4.7629 16 5.68895 16 6.85014V9.14986C16 10.3111 16.0002 11.2371 15.9204 11.9735C15.8392 12.7224 15.6686 13.3561 15.2709 13.9035C15.0355 14.2275 14.7504 14.5126 14.4264 14.748C13.8789 15.1458 13.2453 15.3163 12.4963 15.3975C11.76 15.4773 10.8339 15.4772 9.67272 15.4772H6.3273C5.16611 15.4772 4.24006 15.4773 3.50371 15.3975C2.75474 15.3163 2.1211 15.1458 1.57366 14.748C1.24963 14.5126 0.964549 14.2275 0.729131 13.9035C0.331407 13.3561 0.160817 12.7224 0.0796529 11.9735C-0.000126137 11.2371 1.25338e-09 10.3111 1.25338e-09 9.14986V6.85014C1.25329e-09 5.68895 -0.000126137 4.7629 0.0796529 4.02655C0.160817 3.27758 0.331407 2.64394 0.729131 2.0965C0.964549 1.77247 1.24963 1.48739 1.57366 1.25197C2.1211 0.854248 2.75474 0.683657 3.50371 0.602493C4.24006 0.522714 5.16611 0.522841 6.3273 0.522841H9.67272ZM5.54303 1.88715V14.1118C5.78636 14.1128 6.04709 14.1169 6.3273 14.1169H9.67272C10.8639 14.1169 11.7032 14.1164 12.3493 14.0465C12.9824 13.9779 13.3497 13.8494 13.6268 13.6482C13.8354 13.4966 14.0195 13.3125 14.1711 13.1039C14.3723 12.8268 14.5007 12.4595 14.5693 11.8264C14.6393 11.1803 14.6398 10.341 14.6398 9.14986V6.85014C14.6398 5.65896 14.6393 4.81967 14.5693 4.1736C14.5007 3.54048 14.3723 3.17318 14.1711 2.89609C14.0195 2.68747 13.8354 2.50337 13.6268 2.35179C13.3497 2.1506 12.9824 2.02212 12.3493 1.95353C11.7032 1.88358 10.8639 1.88307 9.67272 1.88307H6.3273C6.04709 1.88307 5.78636 1.8862 5.54303 1.88715ZM4.1828 1.91166C3.99125 1.9216 3.8148 1.93577 3.65076 1.95353C3.01764 2.02212 2.65034 2.1506 2.37325 2.35179C2.16463 2.50337 1.98052 2.68747 1.82895 2.89609C1.62776 3.17318 1.49928 3.54048 1.43069 4.1736C1.36074 4.81967 1.36023 5.65896 1.36023 6.85014V9.14986C1.36023 10.341 1.36074 11.1803 1.43069 11.8264C1.49928 12.4595 1.62776 12.8268 1.82895 13.1039C1.98052 13.3125 2.16463 13.4966 2.37325 13.6482C2.65034 13.8494 3.01764 13.9779 3.65076 14.0465C3.81478 14.0642 3.99127 14.0774 4.1828 14.0873V1.91166Z" fill="currentColor"></path></svg>';
+  let sidebarCollapsed = false;
+  let toggleTop = 16;
+
+  function ensureToggle() {
+    let button = document.getElementById(TOGGLE_ID);
+    if (button) return button;
+    if (!document.body) return null;
+    button = document.createElement('button');
+    button.id = TOGGLE_ID;
+    button.type = 'button';
+    button.innerHTML = TOGGLE_ICON;
+    button.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      sidebarCollapsed = !sidebarCollapsed;
+      applySidebar();
+      applyColumnWidth(chatTarget);
+      chrome.storage.local.set({ [SIDEBAR_KEY]: { collapsed: sidebarCollapsed } }).catch(() => {});
+    });
+    document.body.appendChild(button);
+    return button;
+  }
+
+  function positionToggle() {
+    const button = ensureToggle();
+    if (!button) return;
+    // Vertically level with Hark's floating home button; keep the last known value once it is hidden.
+    const home = document.querySelector('[aria-label="主页"]');
+    const homeRect = home ? home.getBoundingClientRect() : null;
+    if (homeRect && homeRect.height > 0) toggleTop = Math.round(homeRect.top + (homeRect.height - TOGGLE_SIZE) / 2);
+    const panel = document.querySelector('[data-testid="projects-column"]');
+    const panelRect = panel ? panel.getBoundingClientRect() : null;
+    // Expanded: flush with the sidebar panel's right edge. Collapsed: the window's top-left corner.
+    const left = !sidebarCollapsed && panelRect && panelRect.width >= 40
+      ? Math.round(panelRect.right - 12 - TOGGLE_SIZE)
+      : 16;
+    button.style.left = left + 'px';
+    button.style.top = toggleTop + 'px';
+    const label = sidebarCollapsed ? '展开侧边栏' : '收起侧边栏';
+    if (button.title !== label) {
+      button.title = label;
+      button.setAttribute('aria-label', label);
+    }
+    button.setAttribute('aria-expanded', String(!sidebarCollapsed));
+  }
+
+  function applySidebar() {
+    document.documentElement.toggleAttribute('data-hark-sidebar-collapsed', sidebarCollapsed);
+    positionToggle();
+  }
+
+  function applySidebarSettings(value) {
+    sidebarCollapsed = !!(value && value.collapsed);
+    applySidebar();
+  }
+
+  chrome.storage.local.get(SIDEBAR_KEY).then((stored) => applySidebarSettings(stored[SIDEBAR_KEY])).catch(() => applySidebarSettings(null));
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes[SIDEBAR_KEY]) applySidebarSettings(changes[SIDEBAR_KEY].newValue);
+  });
+
   // Hark animates its sky/background with the real clock. The MAIN-world observer hooks window.hark
   // and keeps the scene at a fixed hour when this is enabled.
   const SKY_KEY = 'hark-switch.sky';
@@ -632,6 +748,7 @@
     });
     applyTextColors();
     applyPlaceholder();
+    applySidebar();
     applyColumnWidth(chatTarget);
     applyFillShapes();
   }
