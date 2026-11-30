@@ -122,7 +122,7 @@
     clearTimeout(timer);
     let stored = {};
     try { stored = await chrome.storage.local.get([KEY, UPLOAD]); } catch { return; }
-    const settings = stored[KEY] || {};
+    const settings = { mode: 'color', color: '#ffffff', ...(stored[KEY] || {}) };
     const now = Date.now();
     const url = image(settings, stored[UPLOAD], now);
     const look = {

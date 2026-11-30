@@ -44,7 +44,7 @@
           <option value="bing-daily">必应每日</option>
           <option value="url">自定义网址</option>
           <option value="upload">本地上传</option>
-          <option value="color">纯色</option>
+          <option value="color" selected>纯色</option>
           <option value="rotate">收藏轮播</option>
         </select>
       </div>
@@ -72,8 +72,8 @@
       <div id="panel-color" class="panel" hidden>
         <div class="row">
           <label for="color-input">背景色</label>
-          <input id="color-input" type="color" value="#1a2332">
-          <span id="color-value" class="muted small">#1a2332</span>
+          <input id="color-input" type="color" value="#ffffff">
+          <span id="color-value" class="muted small">#ffffff</span>
         </div>
         <p class="muted small">纯色直接铺在 Hark 页面背后；调暗滑块会叠加一层黑色遮罩。</p>
       </div>
@@ -106,8 +106,8 @@
 
       <div class="row sliders">
         <label for="dim">调暗</label>
-        <input id="dim" type="range" min="0" max="0.7" step="0.05" value="0.25">
-        <output id="dim-value">0.25</output>
+        <input id="dim" type="range" min="0" max="0.7" step="0.05" value="0">
+        <output id="dim-value">0.00</output>
         <label for="blur">模糊</label>
         <input id="blur" type="range" min="0" max="20" step="1" value="0">
         <output id="blur-value">0</output>
@@ -120,61 +120,61 @@
       <p class="muted small">纯色或浅色壁纸下，Hark 的半透明面板会看不清。这里可以分别设置侧栏、侧栏对话、用户气泡、AI 气泡、卡片的底色、透明度、文字颜色。</p>
       <div class="row">
         <label for="ui-sidebar-color">侧栏</label>
-        <input id="ui-sidebar-color" type="color" value="#0f172a">
-        <input id="ui-sidebar-alpha" type="range" min="0" max="1" step="0.05" value="0.55">
-        <output id="ui-sidebar-alpha-value">0.55</output>
+        <input id="ui-sidebar-color" type="color" value="#f9fafb">
+        <input id="ui-sidebar-alpha" type="range" min="0" max="1" step="0.05" value="1">
+        <output id="ui-sidebar-alpha-value">1.00</output>
         <span class="muted small">字</span>
-        <input id="ui-sidebar-text" type="color" value="#e2e8f0" aria-label="侧栏文字颜色">
+        <input id="ui-sidebar-text" type="color" value="#0f1115" aria-label="侧栏文字颜色">
       </div>
       <div class="row">
         <label for="ui-cardClosed-color">侧栏对话</label>
-        <input id="ui-cardClosed-color" type="color" value="#1e293b">
+        <input id="ui-cardClosed-color" type="color" value="#d7d9db">
         <input id="ui-cardClosed-alpha" type="range" min="0" max="1" step="0.05" value="0">
         <output id="ui-cardClosed-alpha-value">0.00</output>
         <span class="muted small">字</span>
-        <input id="ui-cardClosed-text" type="color" value="#e2e8f0" aria-label="侧栏对话文字颜色">
+        <input id="ui-cardClosed-text" type="color" value="#0f1115" aria-label="侧栏对话文字颜色">
       </div>
       <div class="row">
         <label for="ui-bubbleUser-color">用户气泡</label>
-        <input id="ui-bubbleUser-color" type="color" value="#334155">
-        <input id="ui-bubbleUser-alpha" type="range" min="0" max="1" step="0.05" value="0">
-        <output id="ui-bubbleUser-alpha-value">0.00</output>
+        <input id="ui-bubbleUser-color" type="color" value="#edf3fe">
+        <input id="ui-bubbleUser-alpha" type="range" min="0" max="1" step="0.05" value="1">
+        <output id="ui-bubbleUser-alpha-value">1.00</output>
         <span class="muted small">字</span>
-        <input id="ui-bubbleUser-text" type="color" value="#e2e8f0" aria-label="用户气泡文字颜色">
+        <input id="ui-bubbleUser-text" type="color" value="#0f1115" aria-label="用户气泡文字颜色">
       </div>
       <div class="row">
         <label for="ui-bubbleAssistant-color">AI 气泡</label>
-        <input id="ui-bubbleAssistant-color" type="color" value="#334155">
-        <input id="ui-bubbleAssistant-alpha" type="range" min="0" max="1" step="0.05" value="0">
-        <output id="ui-bubbleAssistant-alpha-value">0.00</output>
+        <input id="ui-bubbleAssistant-color" type="color" value="#ebedef">
+        <input id="ui-bubbleAssistant-alpha" type="range" min="0" max="1" step="0.05" value="1">
+        <output id="ui-bubbleAssistant-alpha-value">1.00</output>
         <span class="muted small">字</span>
-        <input id="ui-bubbleAssistant-text" type="color" value="#e2e8f0" aria-label="AI 气泡文字颜色">
+        <input id="ui-bubbleAssistant-text" type="color" value="#0f1115" aria-label="AI 气泡文字颜色">
       </div>
       <div class="row">
         <label for="ui-card-color">卡片</label>
-        <input id="ui-card-color" type="color" value="#1e293b">
-        <input id="ui-card-alpha" type="range" min="0" max="1" step="0.05" value="0.75">
-        <output id="ui-card-alpha-value">0.75</output>
+        <input id="ui-card-color" type="color" value="#ebedef">
+        <input id="ui-card-alpha" type="range" min="0" max="1" step="0.05" value="1">
+        <output id="ui-card-alpha-value">1.00</output>
         <span class="muted small">字</span>
-        <input id="ui-card-text" type="color" value="#e2e8f0" aria-label="卡片文字颜色">
+        <input id="ui-card-text" type="color" value="#0f1115" aria-label="卡片文字颜色">
       </div>
       <div class="row">
         <label for="ui-cardPreview-color">卡片摘要</label>
-        <input id="ui-cardPreview-color" type="color" value="#1e293b">
-        <input id="ui-cardPreview-alpha" type="range" min="0" max="1" step="0.05" value="0">
-        <output id="ui-cardPreview-alpha-value">0.00</output>
+        <input id="ui-cardPreview-color" type="color" value="#d7d9db">
+        <input id="ui-cardPreview-alpha" type="range" min="0" max="1" step="0.05" value="1">
+        <output id="ui-cardPreview-alpha-value">1.00</output>
         <span class="muted small">字</span>
-        <input id="ui-cardPreview-text" type="color" value="#e2e8f0" aria-label="卡片摘要文字颜色">
+        <input id="ui-cardPreview-text" type="color" value="#0f1115" aria-label="卡片摘要文字颜色">
       </div>
       <div class="row">
         <label for="ui-composer-color">发送区</label>
-        <input id="ui-composer-color" type="color" value="#1e293b">
-        <input id="ui-composer-alpha" type="range" min="0" max="1" step="0.05" value="0">
-        <output id="ui-composer-alpha-value">0.00</output>
+        <input id="ui-composer-color" type="color" value="#000000">
+        <input id="ui-composer-alpha" type="range" min="0" max="1" step="0.05" value="0.05">
+        <output id="ui-composer-alpha-value">0.05</output>
         <span class="muted small">字</span>
-        <input id="ui-composer-text" type="color" value="#e2e8f0" aria-label="发送区文字颜色">
+        <input id="ui-composer-text" type="color" value="#0f1115" aria-label="发送区文字颜色">
         <span class="muted small">边</span>
-        <input id="ui-composer-border" type="color" value="#475569" aria-label="发送区描边颜色">
+        <input id="ui-composer-border" type="color" value="#edf3fe" aria-label="发送区描边颜色">
       </div>
       <p class="muted small">透明度 0 为完全透明（壁纸透出），1 为不透明。</p>
     </section>
@@ -183,7 +183,7 @@
       <h2>布局</h2>
       <div class="row">
         <label for="chat-width">聊天区宽度</label>
-        <input id="chat-width" type="number" min="480" max="1600" step="20" value="960">
+        <input id="chat-width" type="number" min="480" max="1600" step="20" value="1020">
         <span class="muted small">px</span>
       </div>
       <div class="row">
@@ -193,7 +193,7 @@
       </div>
       <div class="row">
         <label for="composer-width">输入框宽度</label>
-        <input id="composer-width" type="number" min="0" max="1600" step="20" value="0">
+        <input id="composer-width" type="number" min="0" max="1600" step="20" value="600">
         <span class="muted small">px，0 表示跟随聊天区宽度</span>
       </div>
       <div class="row">

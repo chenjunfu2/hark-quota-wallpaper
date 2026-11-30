@@ -506,7 +506,7 @@ var WALLPAPER_DIM_MAX = 0.7;
 var WALLPAPER_BLUR_MAX = 20;
 var WALLPAPER_FAVORITES_MAX = 48;
 var WALLPAPER_INTERVALS = ["load", "hour", "day"];
-var DEFAULTS = { mode: "off", url: "", title: "", color: "#1a2332", dim: 0.25, blur: 0, interval: "day", favorites: [], daily: null };
+var DEFAULTS = { mode: "color", url: "", title: "", color: "#ffffff", dim: 0, blur: 0, interval: "day", favorites: [], daily: null };
 var BING = "https://cn.bing.com";
 var isHttps = (value) => {
   try {
@@ -528,7 +528,7 @@ function normalizeWallpaper(value) {
   const daily = source.daily && typeof source.daily === "object" && typeof source.daily.day === "string" && isHttps(source.daily.url) ? { day: source.daily.day, url: source.daily.url, title: String(source.daily.title || "") } : null;
   const mode = WALLPAPER_MODES.includes(source.mode) ? source.mode : DEFAULTS.mode;
   const url = isHttp(source.url) ? String(source.url) : "";
-  const color = /^#[0-9a-f]{6}$/i.test(String(source.color || "")) ? String(source.color).toLowerCase() : "";
+  const color = /^#[0-9a-f]{6}$/i.test(String(source.color || "")) ? String(source.color).toLowerCase() : DEFAULTS.color;
   const blur = Number(source.blur);
   const favorites = normalizeFavorites(source.favorites);
   return {

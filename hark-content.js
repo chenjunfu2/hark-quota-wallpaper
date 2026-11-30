@@ -7,14 +7,13 @@
   const CODE_SELECTOR = 'pre, [class*="whitespace-pre"], [class*="break-all"]';
   const INTERFACE_KEY = 'hark-switch.interface';
   const UI_DEFAULTS = {
-    sidebar: { color: '#0f172a', alpha: 0.55, text: '' },
-    // Bubbles are transparent on Hark by default; only paint them when the user raises alpha.
-    bubbleUser: { color: '#334155', alpha: 0, text: '' },
-    bubbleAssistant: { color: '#334155', alpha: 0, text: '' },
-    card: { color: '#1e293b', alpha: 0.75, text: '' },
-    cardPreview: { color: '#1e293b', alpha: 0, text: '' },
-    cardClosed: { color: '#1e293b', alpha: 0, text: '' },
-    composer: { color: '#1e293b', alpha: 0, text: '', border: '' },
+    sidebar: { color: '#f9fafb', alpha: 1, text: '#0f1115' },
+    bubbleUser: { color: '#edf3fe', alpha: 1, text: '#0f1115' },
+    bubbleAssistant: { color: '#ebedef', alpha: 1, text: '#0f1115' },
+    card: { color: '#ebedef', alpha: 1, text: '#0f1115' },
+    cardPreview: { color: '#d7d9db', alpha: 1, text: '#0f1115' },
+    cardClosed: { color: '#d7d9db', alpha: 0, text: '#0f1115' },
+    composer: { color: '#000000', alpha: 0.05, text: '#0f1115', border: '#edf3fe' },
   };
   // Entries whose background is painted through [data-continuous-fill] instead of the element itself.
   const BUBBLE_KEYS = new Set(['bubbleUser', 'bubbleAssistant', 'cardPreview', 'cardClosed', 'composer']);
@@ -24,21 +23,22 @@
   const injected = document.createElement('style');
   injected.textContent = `
     :root {
-      --hark-sidebar-bg: rgba(15, 23, 42, 0.55);
-      --hark-sidebar-text: inherit;
-      --hark-bubbleUser-bg: rgba(51, 65, 85, 0);
-      --hark-bubbleUser-text: inherit;
-      --hark-bubbleAssistant-bg: rgba(51, 65, 85, 0);
-      --hark-bubbleAssistant-text: inherit;
-      --hark-card-bg: rgba(30, 41, 59, 0.75);
-      --hark-card-text: inherit;
-      --hark-cardPreview-bg: rgba(30, 41, 59, 0);
-      --hark-cardPreview-text: inherit;
-      --hark-cardClosed-bg: rgba(30, 41, 59, 0);
-      --hark-cardClosed-text: inherit;
-      --hark-composer-bg: rgba(30, 41, 59, 0);
-      --hark-composer-text: inherit;
-      --hark-composer-border: inherit;
+      /* Defaults mirror the author's own setup (light palette over a white wallpaper). */
+      --hark-sidebar-bg: rgba(249, 250, 251, 1);
+      --hark-sidebar-text: #0f1115;
+      --hark-bubbleUser-bg: rgba(237, 243, 254, 1);
+      --hark-bubbleUser-text: #0f1115;
+      --hark-bubbleAssistant-bg: rgba(235, 237, 239, 1);
+      --hark-bubbleAssistant-text: #0f1115;
+      --hark-card-bg: rgba(235, 237, 239, 1);
+      --hark-card-text: #0f1115;
+      --hark-cardPreview-bg: rgba(215, 217, 219, 1);
+      --hark-cardPreview-text: #0f1115;
+      --hark-cardClosed-bg: rgba(215, 217, 219, 0);
+      --hark-cardClosed-text: #0f1115;
+      --hark-composer-bg: rgba(0, 0, 0, 0.05);
+      --hark-composer-text: #0f1115;
+      --hark-composer-border: #edf3fe;
     }
     pre, [class*="whitespace-pre"] {
       overflow-x: auto !important;
@@ -195,7 +195,7 @@
         alpha: Number.isFinite(Number(entry.alpha)) ? Math.min(1, Math.max(0, Number(entry.alpha))) : fallback.alpha,
         text: /^#[0-9a-f]{6}$/i.test(entry.text || '') ? entry.text : fallback.text,
       };
-      if (key === 'composer') result[key].border = /^#[0-9a-f]{6}$/i.test(entry.border || '') ? entry.border : '';
+      if (key === 'composer') result[key].border = /^#[0-9a-f]{6}$/i.test(entry.border || '') ? entry.border : fallback.border;
     }
     return result;
   }
@@ -507,10 +507,11 @@
   }
   function applyLayout(value) {
     const source = value && typeof value === 'object' ? value : {};
-    const chatWidth = Math.min(1600, Math.max(480, Number(source.chatWidth) || 960));
+    const chatWidth = Math.min(1600, Math.max(480, Number(source.chatWidth) || 1020));
     const cardWidth = Math.min(1600, Math.max(600, Number(source.cardWidth) || 960));
     // 0 = the send box follows the chat column width.
-    const composerWidth = Math.min(1600, Math.max(0, Number(source.composerWidth) || 0));
+    const storedComposer = Number(source.composerWidth);
+    const composerWidth = Number.isFinite(storedComposer) ? Math.min(1600, Math.max(0, storedComposer)) : 600;
     // Share of the chat column that bubbles and summary cards may occupy.
     const messageWidth = Math.min(100, Math.max(40, Number(source.messageWidth) || 100));
     chatTarget = chatWidth;
@@ -585,11 +586,27 @@
     });
   }
 
+  // Hark's own placeholder. Edited through nodeValue so React keeps owning the same text node
+  // (replacing the node itself makes React throw on the next unmount).
+  const PLACEHOLDER_TEXT = '请输入消息';
+  function applyPlaceholder() {
+    document.querySelectorAll('[data-composer-placeholder]').forEach((holder) => {
+      const leaf = holder.querySelector('span') || holder;
+      const text = leaf.firstChild;
+      if (text && text.nodeType === 3) {
+        if (text.nodeValue !== PLACEHOLDER_TEXT) text.nodeValue = PLACEHOLDER_TEXT;
+        return;
+      }
+      if (leaf.textContent !== PLACEHOLDER_TEXT) leaf.textContent = PLACEHOLDER_TEXT;
+    });
+  }
+
   function scan() {
     document.querySelectorAll(CODE_SELECTOR).forEach((element) => {
       if (isCodeBlock(element)) fix(element);
     });
     applyTextColors();
+    applyPlaceholder();
     applyColumnWidth(chatTarget);
     applyFillShapes();
   }

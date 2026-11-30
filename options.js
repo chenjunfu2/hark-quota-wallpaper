@@ -12,13 +12,13 @@ const INTERFACE_KEY = 'hark-switch.interface';
 const SKY_KEY = 'hark-switch.sky';
 const LAYOUT_KEY = 'hark-switch.layout';
 const UI_DEFAULTS = {
-  sidebar: { color: '#0f172a', alpha: 0.55, text: '' },
-  bubbleUser: { color: '#334155', alpha: 0, text: '' },
-  bubbleAssistant: { color: '#334155', alpha: 0, text: '' },
-  card: { color: '#1e293b', alpha: 0.75, text: '' },
-  cardPreview: { color: '#1e293b', alpha: 0, text: '' },
-  cardClosed: { color: '#1e293b', alpha: 0, text: '' },
-  composer: { color: '#1e293b', alpha: 0, text: '' },
+  sidebar: { color: '#f9fafb', alpha: 1, text: '#0f1115' },
+  bubbleUser: { color: '#edf3fe', alpha: 1, text: '#0f1115' },
+  bubbleAssistant: { color: '#ebedef', alpha: 1, text: '#0f1115' },
+  card: { color: '#ebedef', alpha: 1, text: '#0f1115' },
+  cardPreview: { color: '#d7d9db', alpha: 1, text: '#0f1115' },
+  cardClosed: { color: '#d7d9db', alpha: 0, text: '#0f1115' },
+  composer: { color: '#000000', alpha: 0.05, text: '#0f1115', border: '#edf3fe' },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -94,15 +94,15 @@ function normalizeWallpaper(value) {
   const daily = source.daily && typeof source.daily === 'object' && typeof source.daily.day === 'string' && isHttps(source.daily.url)
     ? { day: source.daily.day, url: source.daily.url, title: String(source.daily.title || '') }
     : null;
-  const mode = MODES.includes(source.mode) ? source.mode : 'off';
+  const mode = MODES.includes(source.mode) ? source.mode : 'color';
   const url = isHttp(source.url) ? String(source.url) : '';
-  const color = /^#[0-9a-f]{6}$/i.test(String(source.color || '')) ? String(source.color).toLowerCase() : '';
+  const color = /^#[0-9a-f]{6}$/i.test(String(source.color || '')) ? String(source.color).toLowerCase() : '#ffffff';
   return {
     mode: mode === 'url' && !url || mode === 'rotate' && !favorites.length || mode === 'color' && !color ? 'off' : mode,
     url,
     title: String(source.title || '').slice(0, 200),
     color,
-    dim: Math.round(clampNumber(Number(source.dim), 0, 0.7, 0.25) * 100) / 100,
+    dim: Math.round(clampNumber(Number(source.dim), 0, 0.7, 0) * 100) / 100,
     blur: Math.round(clampNumber(Number(source.blur), 0, 20, 0)),
     interval: INTERVALS.includes(source.interval) ? source.interval : 'day',
     favorites,
@@ -576,10 +576,11 @@ async function init() {
 
 function normalizeLayout(value) {
   const source = value && typeof value === 'object' ? value : {};
+  const storedComposer = Number(source.composerWidth);
   return {
-    chatWidth: Math.min(1600, Math.max(480, Number(source.chatWidth) || 960)),
+    chatWidth: Math.min(1600, Math.max(480, Number(source.chatWidth) || 1020)),
     cardWidth: Math.min(1600, Math.max(600, Number(source.cardWidth) || 960)),
-    composerWidth: Math.min(1600, Math.max(0, Number(source.composerWidth) || 0)),
+    composerWidth: Number.isFinite(storedComposer) ? Math.min(1600, Math.max(0, storedComposer)) : 600,
     messageWidth: Math.min(100, Math.max(40, Number(source.messageWidth) || 100)),
   };
 }
@@ -631,7 +632,7 @@ function normalizeInterface(value) {
       alpha: Number.isFinite(Number(entry.alpha)) ? Math.min(1, Math.max(0, Number(entry.alpha))) : fallback.alpha,
       text: /^#[0-9a-f]{6}$/i.test(entry.text || '') ? entry.text : fallback.text,
     };
-    if (key === 'composer') result[key].border = /^#[0-9a-f]{6}$/i.test(entry.border || '') ? entry.border : '';
+    if (key === 'composer') result[key].border = /^#[0-9a-f]{6}$/i.test(entry.border || '') ? entry.border : fallback.border;
   }
   return result;
 }
@@ -641,8 +642,8 @@ async function loadInterface() {
   const settings = normalizeInterface(stored[INTERFACE_KEY]);
   for (const key of Object.keys(UI_DEFAULTS)) {
     $(`ui-${key}-color`).value = settings[key].color;
-    $(`ui-${key}-text`).value = settings[key].text || '#e2e8f0';
-    if (key === 'composer') $('ui-composer-border').value = settings[key].border || '#475569';
+    $(`ui-${key}-text`).value = settings[key].text || UI_DEFAULTS[key].text || '#0f1115';
+    if (key === 'composer') $('ui-composer-border').value = settings[key].border || UI_DEFAULTS.composer.border;
     $(`ui-${key}-alpha`).value = String(settings[key].alpha);
     $(`ui-${key}-alpha-value`).value = settings[key].alpha.toFixed(2);
   }
