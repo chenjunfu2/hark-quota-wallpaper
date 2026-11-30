@@ -104,6 +104,17 @@
     html[data-hark-composer-border] [data-composer-glass] [data-continuous-stroke] {
       background: var(--hark-composer-border) !important;
     }
+    /* The composer wrappers are stretched to the full column width, so their empty side strips sit on
+       top of the message scroller and the bottom of the scrollbar cannot be grabbed. Marked wrappers
+       become transparent to the pointer while the pill stays interactive. Driven by an attribute and
+       !important because React / framer-motion rewrite these nodes' whole style attribute and would
+       drop an inline value on the next render. */
+    [data-hark-passthrough] {
+      pointer-events: none !important;
+    }
+    [data-hark-passthrough] [data-composer-pill] {
+      pointer-events: auto !important;
+    }
     [data-testid="chat-input"] {
       color: var(--hark-composer-text) !important;
     }
@@ -354,33 +365,30 @@
   // the column's inner padding is respected; then the element that wraps *both* the painted pill and
   // its content is narrowed. Forcing the column width on the composer's ancestors made the pill box
   // wider than the background Hark paints, which pushed the +/mic buttons outside the pill.
-  // Only ever touches the composer subtree; anything patched on a previous pass that is no longer
-  // needed gets its inline value removed again. The wrappers above the pill are stretched to the full
+  // Only ever touches the composer subtree. The wrappers above the pill are stretched to the full
   // column width (see above), so their empty side strips used to sit on top of the message scroller
-  // and swallow clicks: the bottom of the scrollbar could not be grabbed. Each wrapper is made
-  // transparent to the pointer while its own children keep whatever they already had, so only the
-  // empty space becomes click-through and every control stays clickable.
+  // and swallow clicks: the bottom of the scrollbar could not be grabbed. They are marked here and
+  // made transparent to the pointer by a stylesheet rule; the pill keeps its own pointer events, so
+  // only empty space becomes click-through. Walking stops at the tray, which is absolutely
+  // positioned and already transparent. Marks left on nodes that dropped out of the chain are
+  // removed again. Inline values are deliberately not used: framer-motion rewrites whole style
+  // attributes here and silently dropped them.
   let composerPointerNodes = [];
   function applyComposerPointer(pill) {
     const next = [];
     if (pill) {
-      let path = pill;
       let node = pill.parentElement;
       for (let depth = 0; node && node !== document.body && node !== document.documentElement && depth < 10; depth += 1) {
-        if (getComputedStyle(node).pointerEvents === 'none') break; // reached the composer tray
-        next.push([node, 'none']);
-        for (const child of node.children) {
-          if (child !== path && getComputedStyle(child).pointerEvents !== 'none') next.push([child, 'auto']);
-        }
-        path = node;
+        const position = getComputedStyle(node).position;
+        if (position === 'absolute' || position === 'fixed') break; // the composer tray itself
+        next.push(node);
         node = node.parentElement;
       }
-      next.push([pill, 'auto']);
     }
-    for (const [node] of composerPointerNodes) {
-      if (!next.some(([keep]) => keep === node)) node.style.removeProperty('pointer-events');
+    for (const node of composerPointerNodes) {
+      if (!next.includes(node)) node.removeAttribute('data-hark-passthrough');
     }
-    for (const [node, value] of next) node.style.setProperty('pointer-events', value);
+    for (const node of next) node.setAttribute('data-hark-passthrough', '1');
     composerPointerNodes = next;
   }
 
