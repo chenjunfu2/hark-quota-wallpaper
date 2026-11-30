@@ -164,6 +164,19 @@
     html[data-hark-bubbleUser-bg] [data-testid="message-bubble"][data-hark-role="user"] [data-continuous-fill] {
       background: var(--hark-bubbleUser-bg) !important;
     }
+    /* A code block keeps Hark's own light surface (--regular-bg), which reads as a grey box floating
+       on top of the bubble. Give it the bubble's own fill and text colour instead. The block is the
+       element that directly wraps the <pre>; matched by structure because its class is hashed. */
+    [data-testid="message-bubble"][data-hark-role="assistant"] :has(> pre),
+    [data-testid="message-bubble"][data-hark-role="assistant"] pre {
+      background: var(--hark-bubbleAssistant-bg) !important;
+      color: var(--hark-bubbleAssistant-text) !important;
+    }
+    [data-testid="message-bubble"][data-hark-role="user"] :has(> pre),
+    [data-testid="message-bubble"][data-hark-role="user"] pre {
+      background: var(--hark-bubbleUser-bg) !important;
+      color: var(--hark-bubbleUser-text) !important;
+    }
     /* Closed summary cards ("打开摘要" preview) are separate from the opened detail card. */
     html[data-hark-cardPreview-bg] [data-testid="summary-card"] [data-continuous-fill] {
       background: var(--hark-cardPreview-bg) !important;
