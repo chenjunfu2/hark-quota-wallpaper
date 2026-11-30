@@ -79,9 +79,12 @@
       margin-right: auto !important;
     }
     /* That bar is fixed at the top and only carries the "摘要" label; its close/action buttons sit at
-       the window edges (outside a centred card) and stay usable. */
+       the window edges (outside a centred card) and stay usable. The label is hidden with
+       visibility on purpose: display:none would drop it out of the bar's
+       grid-template-columns: 1fr max-content 1fr, so the "…" button would slide into the centre
+       column instead of staying at the right edge. */
     [data-testid="overlay-top-bar"] > span {
-      display: none !important;
+      visibility: hidden !important;
     }
     /* Composer / send box: recolour its rounded fill and 1px stroke. */
     html[data-hark-composer-bg] [data-composer-glass] [data-continuous-fill] {
