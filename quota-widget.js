@@ -11,6 +11,8 @@
   const { meterView, timeOnly } = format;
 
   const POSITION_KEY = 'hark-quota-widget-position';
+  // Collapsed flag plus the "a read was skipped while collapsed" flag; both have to survive a reload.
+  const STATE_KEY = 'hark-quota-widget-state';
   const CSS = `
     .panel {
       position: relative;
@@ -78,6 +80,9 @@
     reading: false,
     collapsed: false,
     hidden: false,
+    // A read that the normal rules called for was skipped because the panel is collapsed; the next
+    // expansion performs it once.
+    dirty: false,
   };
 
   const node = (tag, className, text) => {
@@ -173,28 +178,30 @@
 
   // mode: 'cache'  -- show whatever the background already has (tab switched back, widget re-shown)
   //       'open'   -- first paint of this page: the background reads once if the stored value is old
+  //       'defer'  -- same question, answered without reading (used while the panel is collapsed)
   //       'manual' -- the 刷新 button
   // Only a mode that can actually hit the network touches the button, so switching tabs no longer
-  // makes the widget look like it is reloading.
+  // makes the widget look like it is reloading. Returns the background's answer, if any.
   async function query(mode) {
-    if (state.hidden || state.pending || !chrome.runtime?.id) return;
-    const reading = mode !== 'cache';
+    if (state.hidden || state.pending || !chrome.runtime?.id) return null;
+    const reading = mode === 'open' || mode === 'manual';
     state.pending = true;
     if (reading) {
       state.reading = true;
       render();
     }
+    let result = null;
     try {
-      const result = await send({ type: 'page-quota', force: mode === 'manual', opened: mode === 'open' });
-      if (result?.active === false) {
-        state.hidden = true;
-        return;
-      }
-      if (result?.busy) state.notice = '正在读取…';
-      else if (result?.view) {
-        applyView(result.view);
-        return;
-      } else state.notice = '暂无额度数据';
+      result = await send({
+        type: 'page-quota',
+        force: mode === 'manual',
+        opened: mode === 'open' || mode === 'defer',
+        defer: mode === 'defer',
+      });
+      if (result?.active === false) state.hidden = true;
+      else if (result?.busy) state.notice = '正在读取…';
+      else if (result?.view) applyView(result.view);
+      else state.notice = '暂无额度数据';
     } catch (error) {
       state.notice = error.message;
     } finally {
@@ -202,6 +209,7 @@
       state.reading = false;
       render();
     }
+    return result;
   }
 
   function applyView(view) {
@@ -227,6 +235,11 @@
       // Only a finished assistant message is worth a quota read. The user's own send/tool traffic and
       // Hark's user-event stream used to be forwarded as well, and each of those cost a status request
       // in the background just to decide whether to keep a polling alarm alive.
+      // Collapsed: request nothing, just remember that the read is owed.
+      if (state.collapsed) {
+        markDirty();
+        return;
+      }
       const message = { type: 'page-quota-activity', reason: 'reply', activityAt: startedAt };
       if (typeof observation.replyKey === 'string' && observation.replyKey.length <= 1024) message.replyKey = observation.replyKey;
       void send(message).then((result) => {
@@ -261,6 +274,42 @@
     chrome.storage.local.set({ [POSITION_KEY]: { left: Math.round(rect.left), top: Math.round(rect.top) } }).catch(() => {});
   }
 
+  function saveState() {
+    chrome.storage.local.set({ [STATE_KEY]: { collapsed: state.collapsed, dirty: state.dirty } }).catch(() => {});
+  }
+
+  // A read was due but the panel is collapsed: remember it instead of requesting, so the expansion
+  // does exactly the one read that was skipped.
+  function markDirty() {
+    if (state.dirty) return;
+    state.dirty = true;
+    saveState();
+  }
+
+  // First paint: normally asks for a read when the stored value is getting old. Collapsed asks the
+  // same question with `defer`, which answers without touching the network.
+  // A tab that is restored in the background answers `active: false` and the widget stays hidden, so
+  // the decision is retried the first time the tab is actually shown.
+  let openedOnce = false;
+  async function openOnce() {
+    if (openedOnce) return query('cache');
+    const result = state.collapsed ? await query('defer') : await query('open');
+    if (result?.active === false) return result;
+    openedOnce = true;
+    if (state.collapsed && result?.shouldRead) markDirty();
+    return result;
+  }
+
+  // Opening the panel: catch up on the skipped read (or just show the stored value).
+  async function revealPanel() {
+    if (!state.dirty) return query('cache');
+    const result = await query('manual');
+    if (result?.view) {
+      state.dirty = false;
+      saveState();
+    }
+  }
+
   let drag = null;
   // The collapse button sits inside the drag handle; without this guard pointer capture on the
   // header swallows its click.
@@ -288,6 +337,8 @@
   collapse.addEventListener('click', () => {
     state.collapsed = !state.collapsed;
     render();
+    saveState();
+    if (!state.collapsed) void revealPanel();
   });
   refresh.addEventListener('click', () => void query('manual'));
 
@@ -308,7 +359,7 @@
     if (message.type === 'page-quota-visibility') {
       state.hidden = message.visible === false;
       render();
-      if (!state.hidden) void query('cache');
+      if (!state.hidden) void openOnce();
     }
   });
 
@@ -317,7 +368,7 @@
       render();
       return;
     }
-    void query('cache');
+    void openOnce();
   });
 
   window.addEventListener('keydown', (event) => {
@@ -335,8 +386,15 @@
 
   document.documentElement.append(host);
   render();
-  chrome.storage.local.get(POSITION_KEY).then((stored) => applyPosition(stored[POSITION_KEY])).catch(() => {});
-  void query('open');
+  // The collapsed flag has to be known before the first request decides anything: a collapsed panel
+  // must not read at all, it only records that a read is owed.
+  void chrome.storage.local.get([POSITION_KEY, STATE_KEY]).then((stored) => {
+    applyPosition(stored[POSITION_KEY]);
+    const saved = stored[STATE_KEY];
+    if (saved && saved.collapsed === true) state.collapsed = true;
+    if (saved && saved.dirty === true) state.dirty = true;
+    render();
+  }).catch(() => {}).then(() => openOnce());
   document.dispatchEvent(new Event('hark-quota-replay'));
   setInterval(() => {
     if (!document.hidden && !state.hidden) render();

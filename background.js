@@ -143,6 +143,11 @@ function quotaFresh(record, now = Date.now()) {
     return Date.parse(record.checkedAt) < reset && reset <= now && attempted < reset;
   });
 }
+// Same idea for a published view: is the value it carries younger than maxAge?
+function quotaRecent(view, maxAge, now = Date.now()) {
+  const checked = Date.parse(view?.record?.checkedAt);
+  return view?.state === "ready" && Number.isFinite(checked) && now - checked <= maxAge;
+}
 
 // ---------------------------------------------------------------------------
 // src/shared/projects.js
@@ -428,9 +433,12 @@ var SessionController = class {
   // First paint of a Hark tab: hand back the stored value when it is recent, read once otherwise.
   async readQuotaIfStale(maxAge, activityAt) {
     const view = await this.pageQuotaState();
-    const checked = Date.parse(view?.record?.checkedAt);
-    if (view?.state === "ready" && Number.isFinite(checked) && Date.now() - checked <= maxAge) return view;
-    return this.readQuota(false, activityAt);
+    return quotaRecent(view, maxAge) ? view : this.readQuota(false, activityAt);
+  }
+  // Would readQuotaIfStale go to the network? Asked by a collapsed widget, which must not read but has
+  // to remember that a read is owed for when it is opened again.
+  async quotaIsStale(maxAge) {
+    return !quotaRecent(await this.pageQuotaState(), maxAge);
   }
   async readQuotaLocked(force = false) {
     try {
@@ -610,7 +618,12 @@ function createMessageHandler(chrome2, controller2) {
       const view = await controller2.pageQuotaState();
       // First paint of a tab (the widget's own first request): read only when the stored value is
       // getting old. Showing the widget again after switching back stays on the stored value.
-      if (message.opened === true) return { busy: false, view: await controller2.readQuotaIfStale(FIRST_OPEN_MAX_AGE, message.activityAt) };
+      // `defer` answers the same question without reading, for a widget that is collapsed -- its
+      // dirty flag decides when the read happens instead.
+      if (message.opened === true) {
+        if (message.defer === true) return { busy: false, view, shouldRead: await controller2.quotaIsStale(FIRST_OPEN_MAX_AGE) };
+        return { busy: false, view: await controller2.readQuotaIfStale(FIRST_OPEN_MAX_AGE, message.activityAt) };
+      }
       if (message.force !== true || Number.isFinite(message.activityAt) && Date.parse(view?.record?.checkedAt) >= message.activityAt) return { busy: false, view };
       return { busy: false, view: await controller2.readQuota(true, message.activityAt) };
     }
