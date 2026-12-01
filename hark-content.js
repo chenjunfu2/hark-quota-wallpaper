@@ -101,6 +101,14 @@
       backdrop-filter: none !important;
       -webkit-backdrop-filter: none !important;
     }
+    /* That pill sits in a bar that spans the window and centres its content, so it stayed on the
+       window's centre line while the widened conversation is centred in the space right of the
+       sidebar -- it read as ~150px left of the chat. Hark does size the bar with --chat-left-inset,
+       but writes that inline on a React-owned node (and leaves it at 0), so the bar is marked and
+       driven by a property on <html>, computed from the column that is actually on screen. */
+    [data-hark-topinset] {
+      left: var(--hark-top-inset, 0px) !important;
+    }
     html[data-hark-composer-border] [data-composer-glass] [data-continuous-stroke] {
       background: var(--hark-composer-border) !important;
     }
@@ -728,6 +736,37 @@
     });
   }
 
+  // The 聊天 / 项目 switcher has to follow the conversation, not the window: the bar that holds it is
+  // full width with `justify-content: center`, so it centres on the window while the column is centred
+  // in the space right of the sidebar. Its left edge is computed so that the pill lands on the
+  // column's centre line; when the sidebar is collapsed the column is back on the window's centre
+  // line and the value falls out as 0 by itself.
+  let topBar = null;
+  function applyTopBarInset(column) {
+    const root = document.documentElement;
+    if (!topBar || !topBar.isConnected) {
+      const tab = [...document.querySelectorAll('[aria-label="聊天"]')]
+        .find((node) => node.parentElement && node.parentElement.querySelector('[aria-label="项目"]'));
+      const next = (tab && tab.parentElement && tab.parentElement.parentElement) || null;
+      if (topBar && topBar !== next) topBar.removeAttribute('data-hark-topinset');
+      topBar = next;
+    }
+    const rect = column && column.getBoundingClientRect();
+    if (!topBar || !rect || rect.width < 40) {
+      root.style.setProperty('--hark-top-inset', '0px');
+      if (topBar) topBar.removeAttribute('data-hark-topinset');
+      topBar = null;
+      return;
+    }
+    topBar.setAttribute('data-hark-topinset', '1');
+    // The bar's own box is the frame the pill is centred in; its right edge is what matters, so a
+    // scrollbar makes no difference.
+    const frame = topBar.parentElement ? topBar.parentElement.getBoundingClientRect() : null;
+    const right = frame && frame.width ? frame.right : (document.documentElement.clientWidth || window.innerWidth || 0);
+    const inset = Math.round(2 * (rect.left + rect.width / 2) - right);
+    root.style.setProperty('--hark-top-inset', Math.max(0, inset) + 'px');
+  }
+
   let columnTop = null;
   function applyColumnWidth(px) {
     const root = document.documentElement;
@@ -808,6 +847,7 @@
     }
     applyComposerWidth(composerTarget, width, marks);
     applyMarks(colMarks, marks);
+    applyTopBarInset(topmost);
     if (layoutDebug()) {
       const stack = list ? list.firstElementChild : null;
       console.info('[布局] 应用列宽', {
