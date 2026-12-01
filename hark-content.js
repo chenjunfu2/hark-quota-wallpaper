@@ -166,6 +166,32 @@
       flex: 0 0 auto !important;
       box-sizing: border-box !important;
     }
+    /* A just-sent message is staged inside a "flight" wrapper (data-flight-holder) while Hark animates
+       it out of the send box, and that wrapper is normally swapped for a plain bubble once it lands.
+       When the swap does not happen the wrapper stays in the thread: it is width: fit-content and the
+       text inside it resets align-self to auto, so the message fills the row and sits on the left --
+       it reads as an assistant message that ignored both the bubble share and the user palette, and
+       it stays that way after switching away and back. The wrapper is marked as flight instead of
+       fill, the text is stretched inside it, and the clip-path the animation left on the fill layer is
+       dropped so that the plain bubble's own border radius paints the surface. */
+    [data-hark-flight] {
+      width: var(--hark-msg-pct, 100%) !important;
+      max-width: var(--hark-msg-pct, 100%) !important;
+      min-width: 0 !important;
+      box-sizing: border-box !important;
+    }
+    [data-hark-flight] > [data-testid="message-text"] {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      flex: 0 0 auto !important;
+    }
+    /* Hark reshapes the flying copy with an inline clip-path. That path is only correct for the size
+       it was measured at, so a wrapper that never got swapped keeps a stale one (it is also why the
+       send animation is left alone: while the copy is still flying, its clip-path must survive). */
+    [data-hark-flight-stuck] [data-continuous-fill] {
+      clip-path: none !important;
+    }
     [data-hark-composer] {
       width: var(--hark-composer-w, 100%) !important;
       max-width: 100% !important;
@@ -198,6 +224,14 @@
     [data-testid="message-bubble"][data-hark-role="user"],
     [data-testid="message-bubble"][data-hark-role="user"] :is(p, li, h1, h2, h3, h4, strong, em, a),
     [data-testid="message-bubble"][data-hark-role="user"] [data-testid="message-text"] > span {
+      color: var(--hark-bubbleUser-text) !important;
+    }
+    /* The text of a message that is still inside the send-flight wrapper hangs one level deeper
+       (span inside [data-flight-text]), so the > span rule above misses it. */
+    [data-testid="message-bubble"][data-hark-role="assistant"] [data-flight-text] {
+      color: var(--hark-bubbleAssistant-text) !important;
+    }
+    [data-testid="message-bubble"][data-hark-role="user"] [data-flight-text] {
       color: var(--hark-bubbleUser-text) !important;
     }
     /* Bubbles paint their own rounded surface through [data-continuous-fill]; recolour that layer
@@ -643,13 +677,18 @@
       // left at its natural width caps the whole chain (Hark pads one of them by 128px per side).
       for (const block of messageBlocks(list, scope)) {
         marks.set(block, 'msg');
+        // The wrapper of a message that Hark is still staging through its send-flight animation has
+        // to keep sizing itself to the bubble share (the rule above) instead of being stretched to
+        // the row like every other wrapper.
+        const flight = !!block.parentElement &&
+          (block.parentElement.hasAttribute('data-flight-holder') || !!block.querySelector('[data-flight-text]'));
         let node = block.parentElement;
         while (node && node !== list) {
           if (node.hasAttribute('data-hark-col')) {
             complete = false;
             break;
           }
-          marks.set(node, 'fill');
+          marks.set(node, flight && node === block.parentElement ? 'flight' : 'fill');
           node = node.parentElement;
         }
         if (node !== list) complete = false;
@@ -825,6 +864,34 @@
     }
   }, 700);
 
+  // A flight wrapper is normally gone within a few hundred ms (Hark swaps it for a plain bubble).
+  // When it is still there a second later the swap did not happen, and only then is its inline
+  // clip-path stale enough to drop -- doing that straight away would also change the shape of the
+  // copy that is genuinely still flying.
+  const flightSeen = new Map();
+  const flightStuck = new Set();
+  const FLIGHT_STUCK_AFTER = 1200;
+  setInterval(() => {
+    const now = performance.now();
+    const holders = new Set(document.querySelectorAll('[data-hark-flight]'));
+    for (const node of holders) {
+      if (!flightSeen.has(node)) {
+        flightSeen.set(node, now);
+        continue;
+      }
+      if (now - flightSeen.get(node) < FLIGHT_STUCK_AFTER) continue;
+      node.setAttribute('data-hark-flight-stuck', '1');
+      flightStuck.add(node);
+      flightSeen.delete(node);
+    }
+    for (const node of flightSeen.keys()) if (!holders.has(node)) flightSeen.delete(node);
+    for (const node of flightStuck) {
+      if (holders.has(node) && node.isConnected) continue;
+      node.removeAttribute('data-hark-flight-stuck');
+      flightStuck.delete(node);
+    }
+  }, 500);
+
   const LAYOUT_KEY = 'hark-switch.layout';
   let chatTarget = 960;
   let composerTarget = 0;
@@ -837,7 +904,7 @@
     const testid = node.getAttribute('data-testid');
     const name = typeof node.className === 'string' ? node.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join('.') : '';
     const style = getComputedStyle(node);
-    const mark = ['col', 'fill', 'msg', 'composer'].find((kind) => node.hasAttribute('data-hark-' + kind)) || '-';
+    const mark = ['col', 'fill', 'msg', 'flight', 'composer'].find((kind) => node.hasAttribute('data-hark-' + kind)) || '-';
     return `<${node.tagName.toLowerCase()}${testid ? `[${testid}]` : ''}${name ? '.' + name : ''} 实测${Math.round(node.getBoundingClientRect().width)} 标${mark} display:${style.display} dir:${style.flexDirection}>`;
   }
 
@@ -1101,9 +1168,24 @@
     // Chrome reports the computed value of `align-self: flex-end` as `flow-end` (and flex-start as
     // flow-start), so both spellings have to be accepted -- matching only flex-end silently sent
     // every bubble to the assistant palette.
-    const align = getComputedStyle(text).alignSelf;
-    if (align === 'flow-end' || align === 'flex-end' || align === 'end' || align === 'self-end') return 'user';
-    if (align === 'flow-start' || align === 'flex-start' || align === 'start' || align === 'self-start') return 'assistant';
+    const sideOf = (element) => {
+      const align = getComputedStyle(element).alignSelf;
+      if (align === 'flow-end' || align === 'flex-end' || align === 'end' || align === 'self-end') return 'user';
+      if (align === 'flow-start' || align === 'flex-start' || align === 'start' || align === 'self-start') return 'assistant';
+      return null;
+    };
+    const own = sideOf(text);
+    if (own) return own;
+    // A message Hark is still staging through its send-flight wrapper does not answer above: the
+    // wrapper's text carries a class that resets align-self to auto, and the wrapper around it is
+    // width: 100% once the fill markers are applied, so the geometry test below cannot decide either
+    // and the bubble kept whatever role the first frame produced -- a message that then stayed in the
+    // assistant palette for good. The wrapper itself is a flex item that still names the side, so
+    // take the first ancestor of the text that does.
+    for (let node = text.parentElement; node && node !== bubble; node = node.parentElement) {
+      const side = sideOf(node);
+      if (side) return side;
+    }
     const list = bubble.closest('[data-testid="message-list"]') || activeList();
     if (!list) return null;
     const listRect = list.getBoundingClientRect();
