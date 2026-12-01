@@ -166,9 +166,21 @@
     [data-hark-colflex] {
       flex: 0 0 var(--hark-col-w, 1020px) !important;
     }
-    /* Bubble share: a percentage of the row, which the fill markers have already stretched, so it
-       follows the column without ever being re-measured. */
+    /* Bubble share: a *maximum* share of the row, which the fill markers have already stretched, so it
+       follows the column without ever being re-measured. A message shrinks to its own text (one short
+       answer is a small bubble, not a full-width band) and only grows up to that share; Hark's own
+       cap is smaller than the setting anyway, so without this the bubble was stuck at its own width. */
     [data-hark-msg] {
+      width: auto !important;
+      max-width: var(--hark-msg-pct, 100%) !important;
+      min-width: 0 !important;
+      flex: 0 0 auto !important;
+      box-sizing: border-box !important;
+    }
+    /* Everything that is not a message bubble -- code cards, summary cards, attachments -- keeps the
+       full share: they are laid out by their own fixed grids and must not collapse into a narrow
+       column just because their text is short. */
+    [data-hark-msgfull] {
       width: var(--hark-msg-pct, 100%) !important;
       max-width: var(--hark-msg-pct, 100%) !important;
       flex: 0 0 auto !important;
@@ -183,7 +195,6 @@
        fill, the text is stretched inside it, and the clip-path the animation left on the fill layer is
        dropped so that the plain bubble's own border radius paints the surface. */
     [data-hark-flight] {
-      width: var(--hark-msg-pct, 100%) !important;
       max-width: var(--hark-msg-pct, 100%) !important;
       min-width: 0 !important;
       box-sizing: border-box !important;
@@ -665,6 +676,16 @@
     return blocks;
   }
 
+  // Which of those blocks may shrink to its own text. A message's text surface does; a code card, a
+  // summary card or an attachment does not -- those are laid out by their own grids and keep the full
+  // share, otherwise a short code line would turn the card into a narrow strip. Recognised
+  // structurally (the text surface carries the message-text test id, or lives inside a bubble) rather
+  // than by the hashed card classes.
+  function messageBubbleText(block) {
+    if (block.getAttribute('data-testid') === 'message-text') return true;
+    return !!block.closest('[data-testid="message-bubble"]');
+  }
+
   // `scope` limits the pass to freshly mounted rows, so a row that appears while scrolling history
   // can be sized in the same task instead of at the next debounced scan. Returns false when a row
   // could not be reached from the message list (layout not ready), which is the signal to retry.
@@ -684,7 +705,10 @@
       // Fill every wrapper between the block and the message list. No depth cap: a single wrapper
       // left at its natural width caps the whole chain (Hark pads one of them by 128px per side).
       for (const block of messageBlocks(list, scope)) {
-        marks.set(block, 'msg');
+        // Only a message's text surface shrinks to its content; a code card, a summary card or an
+        // attachment is not a bubble and keeps the full share (they are laid out by their own grids,
+        // so shrinking them would leave a ragged column of half-width cards).
+        marks.set(block, messageBubbleText(block) ? 'msg' : 'msgfull');
         // The wrapper of a message that Hark is still staging through its send-flight animation has
         // to keep sizing itself to the bubble share (the rule above) instead of being stretched to
         // the row like every other wrapper.
@@ -884,8 +908,9 @@
       return;
     }
     // The column can be right while the messages inside it are still at Hark's default width, so the
-    // share is checked on a sample: a block whose width is nowhere near its host's share means the
-    // last pass ran before layout settled.
+    // share is checked on a sample. The share is a ceiling, not a target -- a bubble narrower than it
+    // is the normal case, because it shrinks to its text -- so only a bubble that sticks out past the
+    // share means the last pass ran before layout settled.
     const sample = [...list.querySelectorAll('[data-testid="message-text"]')]
       .filter((block) => isShown(block))
       .slice(0, 3);
@@ -896,8 +921,8 @@
       const hostWidth = host.getBoundingClientRect().width;
       const blockWidth = block.getBoundingClientRect().width;
       if (!hostWidth || !blockWidth) continue;
-      if (Math.abs(blockWidth - hostWidth * share) > 8) {
-        if (layoutDebug()) console.info('[布局] 自检：气泡宽', Math.round(blockWidth), '应为', Math.round(hostWidth * share), '→ 重新应用');
+      if (blockWidth - hostWidth * share > 8) {
+        if (layoutDebug()) console.info('[布局] 自检：气泡宽', Math.round(blockWidth), '超过上限', Math.round(hostWidth * share), '→ 重新应用');
         scheduleMessageWidth();
         break;
       }
@@ -944,7 +969,7 @@
     const testid = node.getAttribute('data-testid');
     const name = typeof node.className === 'string' ? node.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join('.') : '';
     const style = getComputedStyle(node);
-    const mark = ['col', 'fill', 'msg', 'flight', 'composer'].find((kind) => node.hasAttribute('data-hark-' + kind)) || '-';
+    const mark = ['col', 'fill', 'msg', 'msgfull', 'flight', 'composer'].find((kind) => node.hasAttribute('data-hark-' + kind)) || '-';
     return `<${node.tagName.toLowerCase()}${testid ? `[${testid}]` : ''}${name ? '.' + name : ''} 实测${Math.round(node.getBoundingClientRect().width)} 标${mark} display:${style.display} dir:${style.flexDirection}>`;
   }
 
