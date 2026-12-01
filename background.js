@@ -204,7 +204,10 @@ async function fetchProjects(fetchImpl) {
 // ---------------------------------------------------------------------------
 // src/background/controller.js (read-only, current account only)
 // ---------------------------------------------------------------------------
-var ACTIVE_QUOTA_ALARM = "active-project-quota";
+// How old the stored quota may be when a Hark tab is first painted before the background reads it
+// again. A reload a second later reuses the stored value; a tab opened later in the day does not show
+// hours-old numbers.
+var FIRST_OPEN_MAX_AGE = 6e4;
 function sessionError(code, message) {
   return Object.assign(new Error(message), { code });
 }
@@ -213,7 +216,6 @@ var SessionController = class {
     this.chrome = chrome2;
     this.scope = browserScope(chrome2);
     this.session = scopedSession(chrome2.storage.session, this.scope.prefix);
-    this.alarmName = this.scope.key(ACTIVE_QUOTA_ALARM);
     const base = fetchImpl.bind(globalThis);
     // Read-only traffic only: a user-triggered read may abort an in-flight automatic read.
     this.fetch = (url, options = {}) => {
@@ -292,7 +294,12 @@ var SessionController = class {
     const { quotaIdentity } = await this.session.get("quotaIdentity");
     return quotaIdentity && quotaIdentity.key !== await this.quotaCookieKey() ? null : this.quotaState();
   }
-  async syncQuotaActivity(reason = "status", activityAt, replyKey) {
+  // A finished assistant message is the only thing that changes the bill, so it is the only automatic
+  // trigger: one read per reply, deduplicated by the message that produced it. Everything else the
+  // page can observe (user events, send/tool requests) is deliberately ignored -- each of those used
+  // to cost an api/conversations/status request just to decide whether to keep a 15-minute polling
+  // alarm alive, which is where the "it refreshes by itself" traffic came from.
+  async syncReply(activityAt, replyKey) {
     while (this.quotaPending || this.activityPending)
       await (this.quotaPending || this.activityPending).catch(() => {
       });
@@ -303,38 +310,13 @@ var SessionController = class {
       this.startQuotaAbort();
       try {
         const key = await this.quotaCookieKey();
-        const { quotaActivity, quotaReplies } = await this.session.get(["quotaActivity", "quotaReplies"]);
+        const { quotaReplies } = await this.session.get("quotaReplies");
         const replies = quotaReplies?.key === key ? quotaReplies.ids : [];
-        if (reason === "reply" && replyKey && replies.includes(replyKey)) return this.pageQuotaState();
-        let working = quotaActivity?.key === key && quotaActivity.working === true, confirmed = false;
-        try {
-          const response = await this.fetch(HARK_URL + "api/conversations/status", {
-            credentials: "include",
-            cache: "no-store",
-            redirect: "error",
-            signal: AbortSignal.timeout(12e3)
-          });
-          if (response.status === 401) working = false;
-          else {
-            if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) throw new Error("status unavailable");
-            const { statuses } = await response.json();
-            if (!statuses || Array.isArray(statuses) || typeof statuses !== "object" || Object.values(statuses).some((value) => typeof value !== "string")) throw new Error("invalid statuses");
-            working = Object.values(statuses).includes("working");
-          }
-          confirmed = true;
-        } catch {
-        }
-        if (key !== await this.quotaCookieKey()) return null;
-        if (confirmed) {
-          await this.session.set({ quotaActivity: { key, working } });
-        }
-        const alarm = await this.chrome.alarms.get(this.alarmName);
-        if (working && !alarm) await this.chrome.alarms.create(this.alarmName, { periodInMinutes: 15 });
-        else if (confirmed && !working && alarm) await this.chrome.alarms.clear(this.alarmName);
         let view = await this.pageQuotaState();
-        if (reason === "periodic" && working || reason === "reply" && !(Number.isFinite(activityAt) && Date.parse(view?.record?.requestedAt) >= activityAt))
+        if (replyKey && replies.includes(replyKey)) return view;
+        if (!(Number.isFinite(activityAt) && Date.parse(view?.record?.requestedAt) >= activityAt))
           view = await this.readQuotaLocked(true);
-        if (reason === "reply" && replyKey && view?.state === "ready" && view.record?.summary && !view.record.error)
+        if (replyKey && view?.state === "ready" && view.record?.summary && !view.record.error)
           await this.session.set({ quotaReplies: { key, ids: [...replies, replyKey].slice(-100) } });
         return view;
       } finally {
@@ -442,6 +424,13 @@ var SessionController = class {
     } finally {
       if (this.quotaPending === pending) this.quotaPending = null;
     }
+  }
+  // First paint of a Hark tab: hand back the stored value when it is recent, read once otherwise.
+  async readQuotaIfStale(maxAge, activityAt) {
+    const view = await this.pageQuotaState();
+    const checked = Date.parse(view?.record?.checkedAt);
+    if (view?.state === "ready" && Number.isFinite(checked) && Date.now() - checked <= maxAge) return view;
+    return this.readQuota(false, activityAt);
   }
   async readQuotaLocked(force = false) {
     try {
@@ -601,8 +590,10 @@ function createMessageHandler(chrome2, controller2) {
         return { busy: false };
       }
       if (message.type === "page-quota-activity") {
-        if (!["status", "reply"].includes(message.reason) || !Number.isFinite(message.activityAt) || message.activityAt > Date.now() + 1e3 || Date.now() - message.activityAt > 6e4 || message.replyKey !== void 0 && (typeof message.replyKey !== "string" || message.replyKey.length > 1024)) throw new Error("\u9875\u9762\u6D3B\u52A8\u6570\u636E\u65E0\u6548\u3002");
-        return { busy: false, view: await controller2.syncQuotaActivity(message.reason, message.activityAt, message.replyKey) };
+        // Only a finished assistant message triggers a read; the page no longer forwards the user's
+        // own send/tool traffic or Hark's user-event stream.
+        if (message.reason !== "reply" || !Number.isFinite(message.activityAt) || message.activityAt > Date.now() + 1e3 || Date.now() - message.activityAt > 6e4 || message.replyKey !== void 0 && (typeof message.replyKey !== "string" || message.replyKey.length > 1024)) throw new Error("\u9875\u9762\u6D3B\u52A8\u6570\u636E\u65E0\u6548\u3002");
+        return { busy: false, view: await controller2.syncReply(message.activityAt, message.replyKey) };
       }
       if (message.type === "page-quota" && sender.tab.active === false)
         return { busy: false, active: false, view: await controller2.pageQuotaState() };
@@ -617,6 +608,9 @@ function createMessageHandler(chrome2, controller2) {
       }
       if (message.type === "page-quota-observed") return { busy: false, view: await controller2.observeQuota(message.observation) };
       const view = await controller2.pageQuotaState();
+      // First paint of a tab (the widget's own first request): read only when the stored value is
+      // getting old. Showing the widget again after switching back stays on the stored value.
+      if (message.opened === true) return { busy: false, view: await controller2.readQuotaIfStale(FIRST_OPEN_MAX_AGE, message.activityAt) };
       if (message.force !== true || Number.isFinite(message.activityAt) && Date.parse(view?.record?.checkedAt) >= message.activityAt) return { busy: false, view };
       return { busy: false, view: await controller2.readQuota(true, message.activityAt) };
     }
@@ -674,14 +668,6 @@ void syncWallpaper().catch(() => {
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === WALLPAPER_ALARM) void syncWallpaper().catch(() => {
   });
-  if (alarm.name === controller.alarmName)
-    void ready.then(() => controller.syncQuotaActivity("periodic")).catch(() => {
-    });
-});
-void ready.then(async () => {
-  const { quotaActivity } = await controller.session.get("quotaActivity");
-  if (quotaActivity?.working) await controller.syncQuotaActivity();
-}).catch(() => {
 });
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL("")) && !isQuotaPageSender(chrome, sender)) return;

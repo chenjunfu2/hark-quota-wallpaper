@@ -75,6 +75,7 @@
     view: null,
     notice: '',
     pending: false,
+    reading: false,
     collapsed: false,
     hidden: false,
   };
@@ -142,8 +143,8 @@
     message.className = 'message' + (errorText ? ' bad' : '');
     message.style.display = errorText ? '' : 'none';
     stamp.textContent = summary && view?.record?.checkedAt ? '读取于 ' + timeOnly(view.record.checkedAt) : '';
-    refresh.disabled = state.pending;
-    refresh.textContent = state.pending ? '读取中…' : '刷新';
+    refresh.disabled = state.reading;
+    refresh.textContent = state.reading ? '读取中…' : '刷新';
     host.style.display = state.hidden ? 'none' : 'block';
   }
 
@@ -170,12 +171,21 @@
     return response.result;
   }
 
-  async function query(force) {
+  // mode: 'cache'  -- show whatever the background already has (tab switched back, widget re-shown)
+  //       'open'   -- first paint of this page: the background reads once if the stored value is old
+  //       'manual' -- the 刷新 button
+  // Only a mode that can actually hit the network touches the button, so switching tabs no longer
+  // makes the widget look like it is reloading.
+  async function query(mode) {
     if (state.hidden || state.pending || !chrome.runtime?.id) return;
+    const reading = mode !== 'cache';
     state.pending = true;
-    render();
+    if (reading) {
+      state.reading = true;
+      render();
+    }
     try {
-      const result = await send({ type: 'page-quota', force: force === true });
+      const result = await send({ type: 'page-quota', force: mode === 'manual', opened: mode === 'open' });
       if (result?.active === false) {
         state.hidden = true;
         return;
@@ -189,6 +199,7 @@
       state.notice = error.message;
     } finally {
       state.pending = false;
+      state.reading = false;
       render();
     }
   }
@@ -212,8 +223,11 @@
       void send({ type: 'page-quota-observed', observation }).then((result) => {
         if (result?.view) applyView(result.view);
       }).catch(() => {});
-    } else if (type === 'activity' || type === 'reply' || type === 'tasks') {
-      const message = { type: 'page-quota-activity', reason: type === 'reply' ? 'reply' : 'status', activityAt: startedAt };
+    } else if (type === 'reply') {
+      // Only a finished assistant message is worth a quota read. The user's own send/tool traffic and
+      // Hark's user-event stream used to be forwarded as well, and each of those cost a status request
+      // in the background just to decide whether to keep a polling alarm alive.
+      const message = { type: 'page-quota-activity', reason: 'reply', activityAt: startedAt };
       if (typeof observation.replyKey === 'string' && observation.replyKey.length <= 1024) message.replyKey = observation.replyKey;
       void send(message).then((result) => {
         if (result?.view) applyView(result.view);
@@ -275,7 +289,7 @@
     state.collapsed = !state.collapsed;
     render();
   });
-  refresh.addEventListener('click', () => void query(true));
+  refresh.addEventListener('click', () => void query('manual'));
 
   document.addEventListener('hark-quota-observation', (event) => {
     const detail = event.detail;
@@ -294,7 +308,7 @@
     if (message.type === 'page-quota-visibility') {
       state.hidden = message.visible === false;
       render();
-      if (!state.hidden) void query(false);
+      if (!state.hidden) void query('cache');
     }
   });
 
@@ -303,7 +317,7 @@
       render();
       return;
     }
-    void query(false);
+    void query('cache');
   });
 
   window.addEventListener('keydown', (event) => {
@@ -322,7 +336,7 @@
   document.documentElement.append(host);
   render();
   chrome.storage.local.get(POSITION_KEY).then((stored) => applyPosition(stored[POSITION_KEY])).catch(() => {});
-  void query(false);
+  void query('open');
   document.dispatchEvent(new Event('hark-quota-replay'));
   setInterval(() => {
     if (!document.hidden && !state.hidden) render();
