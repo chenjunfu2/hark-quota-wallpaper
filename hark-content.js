@@ -333,27 +333,27 @@
     :is(._1v8i1ba8, ._1v8i1baa) :is(p, span, li, h1, h2, h3, h4, strong, em, a) {
       color: var(--hark-card-text) !important;
     }
-    /* Hark hides the message scroller's scrollbar; bring back a thin one so the position of the
-       reading position is visible, in the same slate tone as the code-block scrollbars. */
+    /* Hark hides the message scroller's scrollbar. This thin one is only the fallback for the moment
+       before the edge rail below has bound to the list; once it has, the list loses its own bar. */
     [data-testid="message-list"] {
       scrollbar-width: thin !important;
       scrollbar-color: rgba(148, 163, 184, 0.55) transparent !important;
     }
-    /* An opened card is a fixed, full-height panel centred in the window at --hark-card-width, and it
-       scrolls with Hark's scrollbar switched off: a long answer has no visible reading position and
-       the wheel is the only way to move. The card is narrower than the window, so a bar on the card's
-       own edge would sit in the middle of the screen -- it is drawn at the window's right edge
-       instead and drives that scroller (see the hark-card-scroll block further down). The scroller
-       loses its own bar so there are never two. */
-    [data-hark-cardscroll] {
+    /* Both the conversation and an opened card scroll inside a column that is centred in the window,
+       so their own scrollbars sit in the middle of the screen. Native scrollbars cannot leave their
+       element, so the one that is actually driving is suppressed here and a single rail pinned to the
+       window's right edge takes over (see the hark-edge-scroll block further down). */
+    [data-hark-cardscroll],
+    [data-hark-listscroll] {
       scrollbar-width: none !important;
       scrollbar-color: transparent transparent !important;
     }
-    [data-hark-cardscroll]::-webkit-scrollbar {
+    [data-hark-cardscroll]::-webkit-scrollbar,
+    [data-hark-listscroll]::-webkit-scrollbar {
       width: 0 !important;
       height: 0 !important;
     }
-    #hark-card-scroll {
+    #hark-edge-scroll {
       position: fixed;
       top: 0;
       right: 0;
@@ -364,19 +364,19 @@
       pointer-events: none;
       transition: opacity 0.15s ease;
     }
-    #hark-card-scroll[data-on] {
+    #hark-edge-scroll[data-on] {
       opacity: 1;
       pointer-events: auto;
     }
-    #hark-card-scroll > i {
+    #hark-edge-scroll > i {
       position: absolute;
       right: 3px;
       width: 5px;
       border-radius: 999px;
       background: rgba(148, 163, 184, 0.55);
     }
-    #hark-card-scroll:hover > i,
-    #hark-card-scroll[data-drag] > i {
+    #hark-edge-scroll:hover > i,
+    #hark-edge-scroll[data-drag] > i {
       background: rgba(100, 116, 139, 0.8);
     }
     /* Hark's virtual list keeps re-estimating the height of unmounted rows, so the scroller's
@@ -1360,20 +1360,27 @@
     }
   }
 
-  // ---- opened card: scrollbar on the window's right edge ---------------------------------------
-  // Native scrollbars cannot leave their own element, so the card's scroller is left bar-less and a
-  // second bar is pinned to the window's right edge, following that scroller and driving it when
-  // dragged. It is added to <html> (Hark re-renders the app tree and would drop it from a
-  // React-owned parent) and only shown while a card is open with something to scroll.
-  const CARD_BAR_ID = 'hark-card-scroll';
-  const CARD_BAR_PAD = 8;
-  let cardBar = null;
-  let cardScroller = null;
-  let cardBarDrag = null;
+  // ---- one scrollbar for the reading surface, on the window's right edge --------------------------
+  // The conversation and an opened card both scroll inside a column that is centred in the window, so
+  // their own scrollbars sit in the middle of the screen. Native scrollbars cannot leave their element,
+  // so whichever scroller is on top loses its bar and this rail drives it from the window's right
+  // edge: the opened card when one is open, otherwise the conversation. It is appended to <html>
+  // (Hark re-renders the app tree and would drop it from a React-owned parent) and hidden whenever
+  // nothing actually overflows.
+  const EDGE_BAR_ID = 'hark-edge-scroll';
+  const EDGE_BAR_PAD = 8;
+  const EDGE_MARKERS = ['data-hark-cardscroll', 'data-hark-listscroll'];
+  let edgeBar = null;
+  let edgeTarget = null;
+  let edgeMarker = null;
+  let edgeDrag = null;
+  let cardScrollerCache = null;
+
+  const overflows = (node) => !!node && node.scrollHeight - node.clientHeight > 8;
 
   // Deepest overflow scroller inside the reader -- the card's body, not the fixed panel around it.
-  // Discovered from the live tree because the classes are hashes; the cached node is reused until it
-  // is replaced, so this walk only runs when a card opens (or its scroller is swapped).
+  // Discovered from the live tree because the classes are hashes; the result is cached, so the walk
+  // only runs when a card opens or its scroller is swapped.
   function findCardScroller(reader) {
     let best = null;
     let bestRange = 24;
@@ -1397,103 +1404,114 @@
     return best;
   }
 
-  function cardThumbBox(target) {
-    const track = Math.max(0, innerHeight - CARD_BAR_PAD * 2);
+  // Card first: while one is open it covers the conversation, so it owns the rail.
+  function edgeTargetFor() {
+    const reader = document.querySelector('[data-testid="summary-reader"]') || document.querySelector('[data-testid$="-reader"]');
+    if (reader) {
+      let card = cardScrollerCache;
+      if (!card || !card.isConnected || !reader.contains(card) || !overflows(card)) card = findCardScroller(reader);
+      cardScrollerCache = card;
+      if (overflows(card)) return { node: card, marker: 'data-hark-cardscroll' };
+    }
+    const list = activeList();
+    if (overflows(list)) return { node: list, marker: 'data-hark-listscroll' };
+    return null;
+  }
+
+  function edgeThumbBox(target) {
+    const track = Math.max(0, innerHeight - EDGE_BAR_PAD * 2);
     const range = target.scrollHeight - target.clientHeight;
     if (!(range > 0) || !(track > 0)) return null;
     const size = Math.max(36, Math.round(track * (target.clientHeight / target.scrollHeight)));
     const room = Math.max(1, track - size);
     const offset = Math.round(room * Math.min(1, Math.max(0, target.scrollTop / range)));
-    return { top: CARD_BAR_PAD + offset, size };
+    return { top: EDGE_BAR_PAD + offset, size };
   }
 
-  function placeCardThumb() {
-    if (!cardBar) return;
-    const box = cardScroller ? cardThumbBox(cardScroller) : null;
+  function placeEdgeThumb() {
+    if (!edgeBar) return;
+    const box = edgeTarget ? edgeThumbBox(edgeTarget) : null;
     if (!box) {
-      cardBar.host.removeAttribute('data-on');
-      cardBar.host.removeAttribute('data-drag');
-      cardBar.thumb.style.height = '0px';
+      edgeBar.host.removeAttribute('data-on');
+      edgeBar.host.removeAttribute('data-drag');
+      edgeBar.thumb.style.height = '0px';
       return;
     }
-    cardBar.host.setAttribute('data-on', '');
-    cardBar.thumb.style.top = box.top + 'px';
-    cardBar.thumb.style.height = box.size + 'px';
+    edgeBar.host.setAttribute('data-on', '');
+    edgeBar.thumb.style.top = box.top + 'px';
+    edgeBar.thumb.style.height = box.size + 'px';
   }
 
-  function setCardScroller(node) {
-    if (node === cardScroller) return;
-    if (cardScroller) {
-      cardScroller.removeEventListener('scroll', placeCardThumb);
-      cardScroller.removeAttribute('data-hark-cardscroll');
+  function setEdgeTarget(node, marker) {
+    if (node === edgeTarget && marker === edgeMarker) return;
+    if (edgeTarget) {
+      edgeTarget.removeEventListener('scroll', placeEdgeThumb);
+      for (const name of EDGE_MARKERS) edgeTarget.removeAttribute(name);
     }
-    cardScroller = node;
+    edgeTarget = node;
+    edgeMarker = marker;
     if (node) {
-      node.addEventListener('scroll', placeCardThumb, { passive: true });
-      node.setAttribute('data-hark-cardscroll', '');
+      node.addEventListener('scroll', placeEdgeThumb, { passive: true });
+      node.setAttribute(marker, '');
     }
   }
 
-  function syncCardScroll() {
-    // Any overlay reader ("summary-reader", and any future ...-reader) counts: the bar is harmless
-    // when the panel does not overflow, it just stays hidden.
-    const reader = document.querySelector('[data-testid="summary-reader"]') || document.querySelector('[data-testid$="-reader"]');
-    if (!reader) {
-      setCardScroller(null);
-      placeCardThumb();
-      return;
-    }
-    let target = cardScroller;
-    // A cached node that is still inside the open card stays; anything else is rediscovered.
-    if (!target || !target.isConnected || !reader.contains(target)) target = findCardScroller(reader);
-    setCardScroller(target);
-    ensureCardBar();
-    placeCardThumb();
+  function syncEdgeScroll() {
+    const found = edgeTargetFor();
+    setEdgeTarget(found ? found.node : null, found ? found.marker : null);
+    if (edgeTarget) ensureEdgeBar();
+    placeEdgeThumb();
   }
 
-  function cardBarDown(event) {
-    if (event.button !== 0 || !cardScroller || !cardBar) return;
-    const box = cardThumbBox(cardScroller);
+  function edgeDown(event) {
+    if (event.button !== 0 || !edgeTarget || !edgeBar) return;
+    const box = edgeThumbBox(edgeTarget);
     if (!box) return;
     event.preventDefault();
     event.stopPropagation();
-    const range = cardScroller.scrollHeight - cardScroller.clientHeight;
-    const room = Math.max(1, innerHeight - CARD_BAR_PAD * 2 - box.size);
+    // The list is virtualised and re-estimates row heights while it scrolls, so the browser's scroll
+    // anchoring fights a drag that keeps writing scrollTop; it is switched off for the drag (and for
+    // the moment after it), exactly as it was when the native thumb was the thing being grabbed.
+    if (edgeTarget.getAttribute('data-testid') === 'message-list') holdNoAnchor();
+    const range = edgeTarget.scrollHeight - edgeTarget.clientHeight;
+    const room = Math.max(1, innerHeight - EDGE_BAR_PAD * 2 - box.size);
     // A press on the track centres the thumb under the pointer first, then drags from there.
-    if (event.target !== cardBar.thumb) {
-      const ratio = Math.min(1, Math.max(0, (event.clientY - CARD_BAR_PAD - box.size / 2) / room));
-      cardScroller.scrollTop = ratio * range;
+    if (event.target !== edgeBar.thumb) {
+      const ratio = Math.min(1, Math.max(0, (event.clientY - EDGE_BAR_PAD - box.size / 2) / room));
+      edgeTarget.scrollTop = ratio * range;
     }
-    cardBarDrag = { y: event.clientY, from: cardScroller.scrollTop, range, room };
-    cardBar.host.setAttribute('data-drag', '');
-    try { cardBar.host.setPointerCapture(event.pointerId); } catch {}
+    edgeDrag = { y: event.clientY, from: edgeTarget.scrollTop, range, room, node: edgeTarget };
+    edgeBar.host.setAttribute('data-drag', '');
+    try { edgeBar.host.setPointerCapture(event.pointerId); } catch {}
   }
 
-  function cardBarMove(event) {
-    if (!cardBarDrag || !cardScroller) return;
-    cardScroller.scrollTop = cardBarDrag.from + ((event.clientY - cardBarDrag.y) / cardBarDrag.room) * cardBarDrag.range;
+  function edgeMove(event) {
+    if (!edgeDrag) return;
+    edgeDrag.node.scrollTop = edgeDrag.from + ((event.clientY - edgeDrag.y) / edgeDrag.room) * edgeDrag.range;
   }
 
-  function cardBarUp() {
-    if (!cardBarDrag) return;
-    cardBarDrag = null;
-    cardBar?.host.removeAttribute('data-drag');
+  function edgeUp() {
+    if (!edgeDrag) return;
+    const wasList = edgeDrag.node.hasAttribute('data-hark-listscroll');
+    edgeDrag = null;
+    edgeBar?.host.removeAttribute('data-drag');
+    if (wasList) releaseNoAnchor();
   }
 
-  function ensureCardBar() {
-    if (cardBar) return cardBar;
+  function ensureEdgeBar() {
+    if (edgeBar) return edgeBar;
     const host = document.createElement('div');
-    host.id = CARD_BAR_ID;
+    host.id = EDGE_BAR_ID;
     host.setAttribute('aria-hidden', 'true');
     const thumb = document.createElement('i');
     host.append(thumb);
-    host.addEventListener('pointerdown', cardBarDown);
-    host.addEventListener('pointermove', cardBarMove);
-    host.addEventListener('pointerup', cardBarUp);
-    host.addEventListener('pointercancel', cardBarUp);
+    host.addEventListener('pointerdown', edgeDown);
+    host.addEventListener('pointermove', edgeMove);
+    host.addEventListener('pointerup', edgeUp);
+    host.addEventListener('pointercancel', edgeUp);
     document.documentElement.append(host);
-    cardBar = { host, thumb };
-    return cardBar;
+    edgeBar = { host, thumb };
+    return edgeBar;
   }
 
   function scan() {
@@ -1506,7 +1524,7 @@
     applyColumnWidth(chatTarget);
     applyFillShapes();
     applyScrollFadeOff();
-    syncCardScroll();
+    syncEdgeScroll();
   }
 
   function schedule() {
