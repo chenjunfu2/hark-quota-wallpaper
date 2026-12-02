@@ -1529,32 +1529,100 @@
     return best;
   }
 
+  // Hark does not unmount the reader when a card closes: it animates the panel out first and only
+  // drops the node afterwards (about half a second later). Mere presence therefore cannot answer
+  // "is a card open", which is why the card's rail used to sit there while the conversation's rail
+  // waited for the unmount. The card is open while it is shown (not inert, not display/visibility
+  // hidden, not sized to nothing) *and* has not started fading out: the chain's opacity is compared
+  // against the highest value seen since it settled, so the close is detected on the first frame of
+  // the fade instead of at its end. A frame loop runs only while a reader exists.
+  const READER_SELECTOR = '[data-testid="summary-reader"], [data-testid$="-reader"]';
+  let cardSettled = false;
+  let settledOpacity = 0;
+  let cardVerdict = null;
+  let cardWatch = 0;
+
+  function readerNode() {
+    for (const node of document.querySelectorAll(READER_SELECTOR)) {
+      if (node.isConnected) return node;
+    }
+    return null;
+  }
+
+  // Lowest opacity from the reader up to <html>: the exit animation may run on any wrapper.
+  function chainOpacity(node) {
+    let value = 1;
+    for (let current = node, depth = 0; current && current !== document.documentElement && depth < 8; current = current.parentElement, depth += 1) {
+      const opacity = Number(getComputedStyle(current).opacity);
+      if (Number.isFinite(opacity) && opacity < value) value = opacity;
+    }
+    return value;
+  }
+
+  function cardVisible(reader) {
+    if (!reader) return false;
+    if (!cardSettled) {
+      // Opening: the panel can still be transparent or unmeasured for a frame or two. Hold the card
+      // rail (it simply has no thumb yet) instead of flashing the list rail on and off.
+      if (isShown(reader)) {
+        cardSettled = true;
+        settledOpacity = chainOpacity(reader);
+      }
+      return true;
+    }
+    if (!isShown(reader)) return false;
+    const opacity = chainOpacity(reader);
+    if (opacity > settledOpacity) settledOpacity = opacity;
+    return opacity > settledOpacity * 0.75;
+  }
+
+  function watchCard() {
+    if (cardWatch) return;
+    cardWatch = requestAnimationFrame(() => {
+      cardWatch = 0;
+      const reader = readerNode();
+      const verdict = reader ? (cardVisible(reader) ? 'open' : 'closed') : 'none';
+      if (verdict !== cardVerdict) {
+        cardVerdict = verdict;
+        syncRails();
+      }
+      if (reader) watchCard();
+    });
+  }
+
   function syncRails() {
-    const reader = document.querySelector('[data-testid="summary-reader"]') || document.querySelector('[data-testid$="-reader"]');
+    const reader = readerNode();
+    const visible = cardVisible(reader);
     let card = null;
     if (reader) {
+      // Discovered even while the panel is fading out: unbinding would tear the marker off the card's
+      // scroller mid-animation and flash its native bar. The rail is simply not painted while closed.
       card = cardScrollerCache;
       if (!card || !card.isConnected || !reader.contains(card) || !overflows(card)) card = findCardScroller(reader);
       cardScrollerCache = card;
     } else {
       cardScrollerCache = null;
+      cardSettled = false;
+      settledOpacity = 0;
     }
     bindRail(cardRail, card);
     // Bound once and kept: re-adding the marker would resize the list under the cursor and make the
     // conversation jump (closing a card used to do exactly that).
     bindRail(listRail, activeList());
-    listRail.hidden = !!reader;
-    cardRail.hidden = false;
+    listRail.hidden = visible;
+    cardRail.hidden = !visible;
+    cardVerdict = reader ? (visible ? 'open' : 'closed') : 'none';
     paintRail(cardRail);
     paintRail(listRail);
+    if (reader) watchCard();
     // A card can mount before its body has any height (the panel is often still animating in), so
     // there is nothing measurable to bind on that first frame. Look again on the next frames rather
-    // than waiting for the debounced scan, which would leave the wrong rail on screen for up to
-    // 400ms right after the click.
-    if (reader && !card && railRetries < 4) {
+    // than waiting for the debounced scan, which would leave the wrong rail on screen right after
+    // the click.
+    if (visible && !card && railRetries < 4) {
       railRetries += 1;
       requestAnimationFrame(() => syncRails());
-    } else if (!reader || card) {
+    } else if (!visible || card) {
       railRetries = 0;
     }
   }
