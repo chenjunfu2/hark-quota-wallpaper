@@ -58,6 +58,7 @@ host 权限只保留 `hark.com` / `*.hark.com`、`cn.bing.com`、`wallhaven.cc`�
 - 内容：标题栏固定显示「额度」（账号邮箱放在悬停提示里）、每日/额度池余量与进度条、重置倒计时、读取时间、刷新按钮。
 - 交互：点 `−`/`+` 折叠展开；`Alt+Q` 打开扩展弹窗。
 - 折叠：标题栏右侧 `−` 折叠成一行，卡片宽度收缩到内容宽（绿点 +「额度」+ 按钮），展开后恢复 260 px。折叠状态与「欠一次读取」标记一起存 `chrome.storage.local` 的 `hark-quota-widget-state`（`{ collapsed, dirty }`），刷新页面后保持折叠。标题栏的拖拽捕获不会吞掉按钮点击。
+- 位置夹取与尺寸的关系：卡片以**左上角**定位，夹取却要读当前尺寸，所以恢复顺序是「先恢复折叠状态 → `render()` → 再夹取位置」。反过来的话（先夹取）展开尺寸会把贴右边缘的折叠卡片往左挤约 190 px，看起来「位置和我实际放的不一样」。展开/折叠后立刻再夹一次，贴边展开会自动回弹到窗口内，不用先拖一下。
 - 数据来源：先请求后台 `page-quota`，之后由 `quota-observer.js` 的页面观察事件增量更新；与设置页、弹窗共用同一份缓存。
 - 刷新时机（扩展自己只在这三种情况下请求 `api/billing/summary`）：
   - **首次打开页面**：读一次，但只在缓存超过 60 秒（或还没有数据）时才真的请求——狂按 F5 不会每次都打接口。
@@ -100,6 +101,7 @@ Hark 自己现在也画天空：整窗一层 WebGL canvas（`#sky-root > #gl`）
 
 - 代码块不换行、横向滚动，并显式绘制 8px 横向滚动条（Hark 全局隐藏了滚动条，否则超长代码看起来像被裁切）。
 - 消息区滚动条：Hark 给 `[data-testid="message-list"]` 写了 `scrollbar-width: none` + `::-webkit-scrollbar { display: none }`，本扩展用 `scrollbar-width: thin` + `scrollbar-color`（同款 slate 灰）把它恢复成细滚动条。
+- 打开卡片的滚动条：卡片是 `position: fixed` 的整高面板、按「打开卡片宽度」居中，Hark 又隐藏了滚动条，长答案既看不到阅读位置、也只能用滚轮。原生滚动条离不开自己的盒子（挂在卡片边上会落在屏幕中间），所以卡片内部的滚动条关掉（`[data-hark-cardscroll]`），另建一条 `#hark-card-scroll` 钉在窗口最右侧：12px 宽热区、5px slate 灰滑块，跟随卡片里真正的滚动容器，可拖动、点轨道即跳；没开卡片或内容不够滚时整条淡出并 `pointer-events: none`。滚动容器按「reader 内部溢出最多、且 `overflow-y` 为 auto/scroll」发现（类名是 hash），缓存到卡片关闭为止。
 - 滚动条跳动：Hark 把历史消息虚拟化，行滚出视口后被换成高度只是估算值的 `data-row-spacer`，总高度一直在变，滑块必然跟着跳。试过的两种补偿（在容器/内容上加空白、再同步 `scrollTop`）都会和 Hark 自己的滚动管理打架、把消息顶走，已全部撤掉——现在滑块如实跟随 Hark 的真实高度。要继续排查时可在控制台执行 `localStorage.setItem('hark-scroll-debug','1')`，之后每次滚动停下会打印 `scrollTop / scrollHeight / clientHeight / 上下 padding / spacer 高度 / 行数 / 输入框高度`。
 - 发送区不再吃点击：布局把 `jpeo2sh`（发送区容器，原本 `width: min(768px, 100%)` + `pointer-events: auto`）拉成了整列宽，于是它盖住消息区底部（包括滚动条那一段），点不动。现在把「输入框药丸 → 列容器」之间的每一层都设成 `pointer-events: none`，只给药丸本身（含其中按钮）`auto`。
 - `hark-content.js` 在页面样式之后注入 `<style>`，用同特异性 `!important` 压过站点样式：
@@ -133,7 +135,8 @@ Hark 自己现在也画天空：整窗一层 WebGL canvas（`#sky-root > #gl`）
 - 真实 Chrome headless 加载未能在本机沙箱完成（Chrome 启动被拒绝访问、调试端口不可达），需在本机浏览器里做一次最终验收。
 - 角色判定与飞行包装层用 mock DOM 做了三组断言（`debug/roles.mjs`：飞行中的用户消息、普通用户气泡、普通 AI 气泡），全部通过（含顶部 聊天/项目 切换的落点：列在 546..1578、窗口 1920 时算出 204px）——飞行中的那条判定为 `user`、包装层标成 `flight` 而不是 `fill`，普通气泡仍是 `fill` + `msg`、列表里的摘要卡是 `msgfull`（不跟随收缩）。
 - 额度刷新策略用 mock chrome + mock fetch 断言 13 项（`debug/quota-smoke.mjs`）：首次打开读一次、1 分钟内重载走缓存、切回标签页不读、`status` 活动被拒、回复读一次且同回复去重、下一条回复再读、缓存超过 60 秒后重开再读、从不创建额度轮询 alarm、非活动标签不读。
-- 折叠/欠读标记用 stub DOM + stub 后台断言 13 项（`debug/widget-smoke.mjs`）：折叠时首次只问不读、不存多余标记、回复不发送、展开补读一次并清标记、展开时首屏读、展开时回复读、后台标签页的首次决策推迟到切到它时。
+- 折叠/欠读标记用 stub DOM + stub 后台断言 17 项（`debug/widget-smoke.mjs`）：折叠时首次只问不读、不存多余标记、回复不发送、展开补读一次并清标记、展开时首屏读、展开时回复读、后台标签页的首次决策推迟到切到它时；另外四项盯位置夹取——贴右边缘折叠时重载后仍是 `1850px`（用折叠宽 70 夹取，不是展开宽）、在该处展开立即回弹到 `1660px` 并写回存储、存得比折叠允许的更靠右时按折叠宽夹回。把恢复顺序改回「先夹取」时其中三项会失败（已实测）。
+- 卡片滚动条用 mock DOM 断言 6 项（`debug/card-scroll.mjs`）：卡片内真正的滚动容器被标记、窗口右侧的 `#hark-card-scroll` 出现并置 `data-on`、滑块按 900/3000 的比例算成 884px 轨道上的 265px 并从 8px 起、滚动一半时滑到 318px、内容不够滚时整条不显示。
 
 ## 注意
 

@@ -339,6 +339,46 @@
       scrollbar-width: thin !important;
       scrollbar-color: rgba(148, 163, 184, 0.55) transparent !important;
     }
+    /* An opened card is a fixed, full-height panel centred in the window at --hark-card-width, and it
+       scrolls with Hark's scrollbar switched off: a long answer has no visible reading position and
+       the wheel is the only way to move. The card is narrower than the window, so a bar on the card's
+       own edge would sit in the middle of the screen -- it is drawn at the window's right edge
+       instead and drives that scroller (see the hark-card-scroll block further down). The scroller
+       loses its own bar so there are never two. */
+    [data-hark-cardscroll] {
+      scrollbar-width: none !important;
+      scrollbar-color: transparent transparent !important;
+    }
+    [data-hark-cardscroll]::-webkit-scrollbar {
+      width: 0 !important;
+      height: 0 !important;
+    }
+    #hark-card-scroll {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: 10px;
+      z-index: 2147483000;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.15s ease;
+    }
+    #hark-card-scroll[data-on] {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    #hark-card-scroll > i {
+      position: absolute;
+      right: 3px;
+      width: 5px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.55);
+    }
+    #hark-card-scroll:hover > i,
+    #hark-card-scroll[data-drag] > i {
+      background: rgba(100, 116, 139, 0.8);
+    }
     /* Hark's virtual list keeps re-estimating the height of unmounted rows, so the scroller's
        scrollHeight swings by thousands of px while scrolling. Scroll anchoring is what keeps the
        text under the cursor still while that happens, so it must stay on for wheel scrolling (Hark
@@ -1320,6 +1360,142 @@
     }
   }
 
+  // ---- opened card: scrollbar on the window's right edge ---------------------------------------
+  // Native scrollbars cannot leave their own element, so the card's scroller is left bar-less and a
+  // second bar is pinned to the window's right edge, following that scroller and driving it when
+  // dragged. It is added to <html> (Hark re-renders the app tree and would drop it from a
+  // React-owned parent) and only shown while a card is open with something to scroll.
+  const CARD_BAR_ID = 'hark-card-scroll';
+  const CARD_BAR_PAD = 8;
+  let cardBar = null;
+  let cardScroller = null;
+  let cardBarDrag = null;
+
+  // Deepest overflow scroller inside the reader -- the card's body, not the fixed panel around it.
+  // Discovered from the live tree because the classes are hashes; the cached node is reused until it
+  // is replaced, so this walk only runs when a card opens (or its scroller is swapped).
+  function findCardScroller(reader) {
+    let best = null;
+    let bestRange = 24;
+    const consider = (node) => {
+      const range = node.scrollHeight - node.clientHeight;
+      if (range <= bestRange) return;
+      const style = getComputedStyle(node);
+      if (!/(auto|scroll|overlay)/.test(style.overflowY)) return;
+      best = node;
+      bestRange = range;
+    };
+    consider(reader);
+    for (const node of reader.querySelectorAll('*')) consider(node);
+    // The panel is fixed-height, so the scroller is normally inside it; if a future layout moves it
+    // into one of the wrappers around the reader, the next few ancestors still answer.
+    if (!best) {
+      for (let node = reader.parentElement, depth = 0; node && node !== document.body && depth < 4; node = node.parentElement, depth += 1) {
+        consider(node);
+      }
+    }
+    return best;
+  }
+
+  function cardThumbBox(target) {
+    const track = Math.max(0, innerHeight - CARD_BAR_PAD * 2);
+    const range = target.scrollHeight - target.clientHeight;
+    if (!(range > 0) || !(track > 0)) return null;
+    const size = Math.max(36, Math.round(track * (target.clientHeight / target.scrollHeight)));
+    const room = Math.max(1, track - size);
+    const offset = Math.round(room * Math.min(1, Math.max(0, target.scrollTop / range)));
+    return { top: CARD_BAR_PAD + offset, size };
+  }
+
+  function placeCardThumb() {
+    if (!cardBar) return;
+    const box = cardScroller ? cardThumbBox(cardScroller) : null;
+    if (!box) {
+      cardBar.host.removeAttribute('data-on');
+      cardBar.host.removeAttribute('data-drag');
+      cardBar.thumb.style.height = '0px';
+      return;
+    }
+    cardBar.host.setAttribute('data-on', '');
+    cardBar.thumb.style.top = box.top + 'px';
+    cardBar.thumb.style.height = box.size + 'px';
+  }
+
+  function setCardScroller(node) {
+    if (node === cardScroller) return;
+    if (cardScroller) {
+      cardScroller.removeEventListener('scroll', placeCardThumb);
+      cardScroller.removeAttribute('data-hark-cardscroll');
+    }
+    cardScroller = node;
+    if (node) {
+      node.addEventListener('scroll', placeCardThumb, { passive: true });
+      node.setAttribute('data-hark-cardscroll', '');
+    }
+  }
+
+  function syncCardScroll() {
+    // Any overlay reader ("summary-reader", and any future ...-reader) counts: the bar is harmless
+    // when the panel does not overflow, it just stays hidden.
+    const reader = document.querySelector('[data-testid="summary-reader"]') || document.querySelector('[data-testid$="-reader"]');
+    if (!reader) {
+      setCardScroller(null);
+      placeCardThumb();
+      return;
+    }
+    let target = cardScroller;
+    // A cached node that is still inside the open card stays; anything else is rediscovered.
+    if (!target || !target.isConnected || !reader.contains(target)) target = findCardScroller(reader);
+    setCardScroller(target);
+    ensureCardBar();
+    placeCardThumb();
+  }
+
+  function cardBarDown(event) {
+    if (event.button !== 0 || !cardScroller || !cardBar) return;
+    const box = cardThumbBox(cardScroller);
+    if (!box) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const range = cardScroller.scrollHeight - cardScroller.clientHeight;
+    const room = Math.max(1, innerHeight - CARD_BAR_PAD * 2 - box.size);
+    // A press on the track centres the thumb under the pointer first, then drags from there.
+    if (event.target !== cardBar.thumb) {
+      const ratio = Math.min(1, Math.max(0, (event.clientY - CARD_BAR_PAD - box.size / 2) / room));
+      cardScroller.scrollTop = ratio * range;
+    }
+    cardBarDrag = { y: event.clientY, from: cardScroller.scrollTop, range, room };
+    cardBar.host.setAttribute('data-drag', '');
+    try { cardBar.host.setPointerCapture(event.pointerId); } catch {}
+  }
+
+  function cardBarMove(event) {
+    if (!cardBarDrag || !cardScroller) return;
+    cardScroller.scrollTop = cardBarDrag.from + ((event.clientY - cardBarDrag.y) / cardBarDrag.room) * cardBarDrag.range;
+  }
+
+  function cardBarUp() {
+    if (!cardBarDrag) return;
+    cardBarDrag = null;
+    cardBar?.host.removeAttribute('data-drag');
+  }
+
+  function ensureCardBar() {
+    if (cardBar) return cardBar;
+    const host = document.createElement('div');
+    host.id = CARD_BAR_ID;
+    host.setAttribute('aria-hidden', 'true');
+    const thumb = document.createElement('i');
+    host.append(thumb);
+    host.addEventListener('pointerdown', cardBarDown);
+    host.addEventListener('pointermove', cardBarMove);
+    host.addEventListener('pointerup', cardBarUp);
+    host.addEventListener('pointercancel', cardBarUp);
+    document.documentElement.append(host);
+    cardBar = { host, thumb };
+    return cardBar;
+  }
+
   function scan() {
     document.querySelectorAll(CODE_SELECTOR).forEach((element) => {
       if (isCodeBlock(element)) fix(element);
@@ -1330,6 +1506,7 @@
     applyColumnWidth(chatTarget);
     applyFillShapes();
     applyScrollFadeOff();
+    syncCardScroll();
   }
 
   function schedule() {

@@ -269,6 +269,17 @@
     host.style.top = next.top + 'px';
   }
 
+  // Re-clamp the panel against its *current* size. The panel is anchored by its left edge, so
+  // expanding it while it sits on the right edge runs off screen (its right half becomes unreachable)
+  // until something drags it back; the same goes for a taller panel at the bottom edge. Called after
+  // every size change, and the clamped value is persisted so a reload lands in the same place.
+  function anchorPosition() {
+    if (!host.style.left) return;  // still on the default right/bottom anchor, nothing to clamp
+    const rect = host.getBoundingClientRect();
+    applyPosition({ left: rect.left, top: rect.top });
+    savePosition();
+  }
+
   function savePosition() {
     const rect = host.getBoundingClientRect();
     chrome.storage.local.set({ [POSITION_KEY]: { left: Math.round(rect.left), top: Math.round(rect.top) } }).catch(() => {});
@@ -338,6 +349,9 @@
     state.collapsed = !state.collapsed;
     render();
     saveState();
+    // The panel is anchored by its left edge, so growing it on the right edge would push it out of
+    // the window; snapping it back here is what makes an expansion at the edge stay visible.
+    anchorPosition();
     if (!state.collapsed) void revealPanel();
   });
   refresh.addEventListener('click', () => void query('manual'));
@@ -389,11 +403,15 @@
   // The collapsed flag has to be known before the first request decides anything: a collapsed panel
   // must not read at all, it only records that a read is owed.
   void chrome.storage.local.get([POSITION_KEY, STATE_KEY]).then((stored) => {
-    applyPosition(stored[POSITION_KEY]);
     const saved = stored[STATE_KEY];
+    // The collapsed flag has to be restored *before* the stored position is clamped: the panel is
+    // ~70px wide when collapsed and 260px when expanded, so clamping a collapsed panel with the
+    // expanded width pulled it ~190px away from the right edge on every reload, and the position
+    // saved that way no longer matched where the panel actually sat.
     if (saved && saved.collapsed === true) state.collapsed = true;
     if (saved && saved.dirty === true) state.dirty = true;
     render();
+    applyPosition(stored[POSITION_KEY]);
   }).catch(() => {}).then(() => openOnce());
   document.dispatchEvent(new Event('hark-quota-replay'));
   setInterval(() => {
