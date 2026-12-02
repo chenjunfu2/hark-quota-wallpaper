@@ -1,4 +1,14 @@
 canvas[data-hark-switch-wallpaper-hide] { visibility: hidden !important; }
+/* Hark 自己现在也画天空：整窗一层 WebGL canvas（#sky-root > #gl），另外把同一片天空再裁成两条
+   92px 的「天空带」canvas（[data-sky-band="top" / "bottom"]）盖在消息列表上下那两条渐隐带上，
+   让内容往天空里淡出。只要本扩展铺了自己的壁纸，这两条就是错的底色——顶部会变成一条蓝色渐变
+   压在对话上方。按属性隐藏（Hark 只给它们写内联定位，没有 hash 类名），同时把 WebGL 失败时的
+   静态占位 #skyph 也压掉，免得它哪天变成可见、透过 0.668 白玻璃把整页染蓝。 */
+html[data-hark-switch-wallpaper] #sky-root canvas,
+html[data-hark-switch-wallpaper] canvas[data-sky-band],
+html[data-hark-switch-wallpaper] #skyph {
+  visibility: hidden !important;
+}
 #hark-switch-wallpaper {
   position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden;
 }

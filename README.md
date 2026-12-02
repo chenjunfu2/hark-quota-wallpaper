@@ -92,6 +92,8 @@ Hark 的侧栏是 `position: absolute` 的固定面板（`width: calc((100vw - 7
 
 「上传」不会把图片传到服务器：本地 `FileReader` → data URL 存进 `chrome.storage.local`（依赖 `unlimitedStorage`），只在当前浏览器生效；换机器需要重新选图。
 
+Hark 自己现在也画天空：整窗一层 WebGL canvas（`#sky-root > #gl`），并把同一片天空再裁成两条 92px 的 `canvas[data-sky-band="top" / "bottom"]`，盖在消息列表上下那两条渐隐带上，让内容往天空里淡出。只要本扩展铺了壁纸，这两层就是错的底色（顶部会多出一条蓝色渐变压在对话上方），所以 `wallpaper.css` 用 `html[data-hark-switch-wallpaper]` 把它们连同 WebGL 失败时的静态占位 `#skyph` 一起隐藏；壁纸模式设为「关闭」时不铺壁纸、也不加这个属性，Hark 的天空原样保留。
+
 ## 内容显示
 
 `hark-content.css` / `hark-content.js` 两层覆盖：
