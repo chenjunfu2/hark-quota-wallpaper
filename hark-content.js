@@ -333,11 +333,17 @@
     :is(._1v8i1ba8, ._1v8i1baa) :is(p, span, li, h1, h2, h3, h4, strong, em, a) {
       color: var(--hark-card-text) !important;
     }
-    /* Hark hides the message scroller's scrollbar. This thin one is only the fallback for the moment
-       before the edge rail below has bound to the list; once it has, the list loses its own bar. */
+    /* Hark hides the message scroller's scrollbar and this extension replaces it with the rail below.
+       The list never shows a native bar, not even for the frame before the rail has bound to a
+       freshly mounted one: an unconditional rule cannot flash, whereas "bring the thin one back and
+       hide it once bound" flashed it on every conversation switch. */
     [data-testid="message-list"] {
-      scrollbar-width: thin !important;
-      scrollbar-color: rgba(148, 163, 184, 0.55) transparent !important;
+      scrollbar-width: none !important;
+      scrollbar-color: transparent transparent !important;
+    }
+    [data-testid="message-list"]::-webkit-scrollbar {
+      width: 0 !important;
+      height: 0 !important;
     }
     /* Both the conversation and an opened card scroll inside a column that is centred in the window,
        so their own scrollbars sit in the middle of the screen. Native scrollbars cannot leave their
@@ -1461,9 +1467,15 @@
     event.preventDefault();
     event.stopPropagation();
     if (rail.noAnchor) holdNoAnchor();
+    // The visible thumb is 5px wide inside a 10px rail, so "was the press on the thumb" has to be
+    // asked in the thumb's own band, not of the event target: a press a couple of pixels beside or
+    // just above/below it is still a grab, and grabbing must not move the thumb -- it keeps the
+    // offset and follows the pointer. Only a press clearly away from the thumb jumps it to the
+    // pointer, the way a native track click does.
+    const grab = 8;
+    const onThumb = event.clientY >= box.top - grab && event.clientY <= box.top + box.size + grab;
     const room = Math.max(1, viewportHeight() - RAIL_PAD * 2 - box.size);
-    // A press on the track centres the thumb under the pointer first, then drags from there.
-    if (event.target !== rail.thumb) {
+    if (!onThumb) {
       const ratio = Math.min(1, Math.max(0, (event.clientY - RAIL_PAD - box.size / 2) / room));
       rail.target.scrollTop = ratio * box.range;
     }
@@ -1487,6 +1499,7 @@
   const listRail = createRail({ id: 'hark-list-scroll', marker: 'data-hark-listscroll', noAnchor: true });
   const cardRail = createRail({ id: 'hark-card-scroll', marker: 'data-hark-cardscroll' });
   let cardScrollerCache = null;
+  let railRetries = 0;
 
   const overflows = (node) => !!node && node.scrollHeight - node.clientHeight > 8;
 
@@ -1534,6 +1547,16 @@
     cardRail.hidden = false;
     paintRail(cardRail);
     paintRail(listRail);
+    // A card can mount before its body has any height (the panel is often still animating in), so
+    // there is nothing measurable to bind on that first frame. Look again on the next frames rather
+    // than waiting for the debounced scan, which would leave the wrong rail on screen for up to
+    // 400ms right after the click.
+    if (reader && !card && railRetries < 4) {
+      railRetries += 1;
+      requestAnimationFrame(() => syncRails());
+    } else if (!reader || card) {
+      railRetries = 0;
+    }
   }
 
   function scan() {
@@ -1562,7 +1585,19 @@
   // callbacks run before the next paint, so a message that appears (new conversation, a row mounted
   // while dragging through history) is painted in the right palette from the first frame, rather
   // than in Hark's default and then transitioning over.
+  // A mounted or unmounted conversation list or card reader has to re-point the rails in this frame:
+  // waiting for the debounced scan left the wrong rail on screen for up to 400ms after a card opened
+  // or closed, and a freshly mounted list did not carry its marker yet. The selector runs only on
+  // element subtrees that actually had children, so streaming text nodes stay cheap.
+  const RAIL_TARGETS = '[data-testid="message-list"], [data-testid$="-reader"]';
+  const touchesRail = (node) => {
+    if (typeof node.matches !== 'function') return false;
+    if (node.matches(RAIL_TARGETS)) return true;
+    return node.childElementCount > 0 && !!node.querySelector(RAIL_TARGETS);
+  };
+
   new MutationObserver((records) => {
+    let rails = false;
     for (const record of records) {
       for (const node of record.addedNodes) {
         if (node.nodeType !== 1) continue;
@@ -1576,8 +1611,13 @@
             (node.matches('[data-row-slot]') || node.querySelector('[data-row-slot]'))) {
           scheduleMessageWidth();
         }
+        if (!rails && touchesRail(node)) rails = true;
+      }
+      for (const node of record.removedNodes) {
+        if (!rails && node.nodeType === 1 && touchesRail(node)) rails = true;
       }
     }
+    if (rails) syncRails();
   }).observe(document.documentElement, { childList: true, subtree: true });
   scan();
   // Hark mounts React after document_idle and rewrites whole style attributes, so a pass that runs
