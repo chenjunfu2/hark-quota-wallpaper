@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Hark 额度与壁纸",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "只读查看当前 Hark 账号的额度与项目，并在页面内显示额度悬浮窗；附带页面壁纸与界面微调。",
   "icons": {
     "16": "icons/hark-switch-16.png",

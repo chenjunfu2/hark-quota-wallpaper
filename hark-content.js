@@ -341,8 +341,10 @@
     }
     /* Both the conversation and an opened card scroll inside a column that is centred in the window,
        so their own scrollbars sit in the middle of the screen. Native scrollbars cannot leave their
-       element, so the one that is actually driving is suppressed here and a single rail pinned to the
-       window's right edge takes over (see the hark-edge-scroll block further down). */
+       element, so each of them is suppressed here and gets a rail pinned to the window's right edge
+       (see the rail block further down). The list keeps its marker for good once bound: adding and
+       removing it resized the scroller by the width of a scrollbar, which made the virtualised rows
+       re-wrap and the conversation jump when a card opened or closed. */
     [data-hark-cardscroll],
     [data-hark-listscroll] {
       scrollbar-width: none !important;
@@ -353,7 +355,7 @@
       width: 0 !important;
       height: 0 !important;
     }
-    #hark-edge-scroll {
+    [data-hark-rail] {
       position: fixed;
       top: 0;
       right: 0;
@@ -364,19 +366,19 @@
       pointer-events: none;
       transition: opacity 0.15s ease;
     }
-    #hark-edge-scroll[data-on] {
+    [data-hark-rail][data-on] {
       opacity: 1;
       pointer-events: auto;
     }
-    #hark-edge-scroll > i {
+    [data-hark-rail] > i {
       position: absolute;
       right: 3px;
       width: 5px;
       border-radius: 999px;
       background: rgba(148, 163, 184, 0.55);
     }
-    #hark-edge-scroll:hover > i,
-    #hark-edge-scroll[data-drag] > i {
+    [data-hark-rail]:hover > i,
+    [data-hark-rail][data-drag] > i {
       background: rgba(100, 116, 139, 0.8);
     }
     /* Hark's virtual list keeps re-estimating the height of unmounted rows, so the scroller's
@@ -1360,20 +1362,130 @@
     }
   }
 
-  // ---- one scrollbar for the reading surface, on the window's right edge --------------------------
+  // ---- window-edge scrollbars --------------------------------------------------------------------
   // The conversation and an opened card both scroll inside a column that is centred in the window, so
-  // their own scrollbars sit in the middle of the screen. Native scrollbars cannot leave their element,
-  // so whichever scroller is on top loses its bar and this rail drives it from the window's right
-  // edge: the opened card when one is open, otherwise the conversation. It is appended to <html>
-  // (Hark re-renders the app tree and would drop it from a React-owned parent) and hidden whenever
-  // nothing actually overflows.
-  const EDGE_BAR_ID = 'hark-edge-scroll';
-  const EDGE_BAR_PAD = 8;
-  const EDGE_MARKERS = ['data-hark-cardscroll', 'data-hark-listscroll'];
-  let edgeBar = null;
-  let edgeTarget = null;
-  let edgeMarker = null;
-  let edgeDrag = null;
+  // their own scrollbars sit in the middle of the screen, and a native scrollbar cannot leave its
+  // element. Each surface therefore gets its own rail pinned to the window's right edge, bound
+  // separately -- one scroll listener each, so switching between them costs nothing and the thumb of
+  // the surface on screen never lags behind a re-bind. Only one rail is visible at a time: while a
+  // card is open the conversation is behind it, so the list's rail steps aside and comes back.
+  //
+  // The rails are not identical on purpose. The conversation is virtualised and re-measures rows
+  // while it scrolls, so dragging its thumb has to switch scroll anchoring off for the drag (the
+  // protection the native thumb used to get). An opened card is fully rendered, so its rail leaves
+  // that alone.
+  const RAIL_PAD = 8;
+
+  function createRail(options) {
+    const rail = {
+      id: options.id,
+      marker: options.marker,
+      noAnchor: options.noAnchor === true,
+      host: null,
+      thumb: null,
+      target: null,
+      drag: null,
+      hidden: false,
+    };
+    rail.onScroll = () => paintRail(rail);
+    return rail;
+  }
+
+  function railHost(rail) {
+    if (rail.host) return rail.host;
+    const host = document.createElement('div');
+    host.id = rail.id;
+    host.setAttribute('data-hark-rail', '');
+    host.setAttribute('aria-hidden', 'true');
+    const thumb = document.createElement('i');
+    host.append(thumb);
+    host.addEventListener('pointerdown', (event) => railDown(rail, event));
+    host.addEventListener('pointermove', (event) => railMove(rail, event));
+    host.addEventListener('pointerup', () => railUp(rail));
+    host.addEventListener('pointercancel', () => railUp(rail));
+    document.documentElement.append(host);
+    rail.host = host;
+    rail.thumb = thumb;
+    return host;
+  }
+
+  function viewportHeight() {
+    return window.innerHeight || document.documentElement.clientHeight || 0;
+  }
+
+  function railThumbBox(rail) {
+    const target = rail.target;
+    if (!target) return null;
+    const track = Math.max(0, viewportHeight() - RAIL_PAD * 2);
+    const range = target.scrollHeight - target.clientHeight;
+    if (!(range > 0) || !(track > 0)) return null;
+    const size = Math.max(36, Math.round(track * (target.clientHeight / target.scrollHeight)));
+    const room = Math.max(1, track - size);
+    const offset = Math.round(room * Math.min(1, Math.max(0, target.scrollTop / range)));
+    return { top: RAIL_PAD + offset, size, range };
+  }
+
+  function paintRail(rail) {
+    if (!rail.host) return;
+    const box = rail.hidden ? null : railThumbBox(rail);
+    if (!box) {
+      rail.host.removeAttribute('data-on');
+      rail.host.removeAttribute('data-drag');
+      rail.thumb.style.height = '0px';
+      return;
+    }
+    rail.host.setAttribute('data-on', '');
+    rail.thumb.style.top = box.top + 'px';
+    rail.thumb.style.height = box.size + 'px';
+  }
+
+  function bindRail(rail, node) {
+    if (node === rail.target) return;
+    if (rail.target) {
+      rail.target.removeEventListener('scroll', rail.onScroll);
+      rail.target.removeAttribute(rail.marker);
+    }
+    rail.target = node;
+    if (node) {
+      node.addEventListener('scroll', rail.onScroll, { passive: true });
+      node.setAttribute(rail.marker, '');
+      railHost(rail);
+    }
+    paintRail(rail);
+  }
+
+  function railDown(rail, event) {
+    if (event.button !== 0 || !rail.target || !rail.host) return;
+    const box = railThumbBox(rail);
+    if (!box) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (rail.noAnchor) holdNoAnchor();
+    const room = Math.max(1, viewportHeight() - RAIL_PAD * 2 - box.size);
+    // A press on the track centres the thumb under the pointer first, then drags from there.
+    if (event.target !== rail.thumb) {
+      const ratio = Math.min(1, Math.max(0, (event.clientY - RAIL_PAD - box.size / 2) / room));
+      rail.target.scrollTop = ratio * box.range;
+    }
+    rail.drag = { y: event.clientY, from: rail.target.scrollTop, range: box.range, room, node: rail.target };
+    rail.host.setAttribute('data-drag', '');
+    try { rail.host.setPointerCapture(event.pointerId); } catch {}
+  }
+
+  function railMove(rail, event) {
+    if (!rail.drag) return;
+    rail.drag.node.scrollTop = rail.drag.from + ((event.clientY - rail.drag.y) / rail.drag.room) * rail.drag.range;
+  }
+
+  function railUp(rail) {
+    if (!rail.drag) return;
+    rail.drag = null;
+    rail.host?.removeAttribute('data-drag');
+    if (rail.noAnchor) releaseNoAnchor();
+  }
+
+  const listRail = createRail({ id: 'hark-list-scroll', marker: 'data-hark-listscroll', noAnchor: true });
+  const cardRail = createRail({ id: 'hark-card-scroll', marker: 'data-hark-cardscroll' });
   let cardScrollerCache = null;
 
   const overflows = (node) => !!node && node.scrollHeight - node.clientHeight > 8;
@@ -1404,114 +1516,24 @@
     return best;
   }
 
-  // Card first: while one is open it covers the conversation, so it owns the rail.
-  function edgeTargetFor() {
+  function syncRails() {
     const reader = document.querySelector('[data-testid="summary-reader"]') || document.querySelector('[data-testid$="-reader"]');
+    let card = null;
     if (reader) {
-      let card = cardScrollerCache;
+      card = cardScrollerCache;
       if (!card || !card.isConnected || !reader.contains(card) || !overflows(card)) card = findCardScroller(reader);
       cardScrollerCache = card;
-      if (overflows(card)) return { node: card, marker: 'data-hark-cardscroll' };
+    } else {
+      cardScrollerCache = null;
     }
-    const list = activeList();
-    if (overflows(list)) return { node: list, marker: 'data-hark-listscroll' };
-    return null;
-  }
-
-  function edgeThumbBox(target) {
-    const track = Math.max(0, innerHeight - EDGE_BAR_PAD * 2);
-    const range = target.scrollHeight - target.clientHeight;
-    if (!(range > 0) || !(track > 0)) return null;
-    const size = Math.max(36, Math.round(track * (target.clientHeight / target.scrollHeight)));
-    const room = Math.max(1, track - size);
-    const offset = Math.round(room * Math.min(1, Math.max(0, target.scrollTop / range)));
-    return { top: EDGE_BAR_PAD + offset, size };
-  }
-
-  function placeEdgeThumb() {
-    if (!edgeBar) return;
-    const box = edgeTarget ? edgeThumbBox(edgeTarget) : null;
-    if (!box) {
-      edgeBar.host.removeAttribute('data-on');
-      edgeBar.host.removeAttribute('data-drag');
-      edgeBar.thumb.style.height = '0px';
-      return;
-    }
-    edgeBar.host.setAttribute('data-on', '');
-    edgeBar.thumb.style.top = box.top + 'px';
-    edgeBar.thumb.style.height = box.size + 'px';
-  }
-
-  function setEdgeTarget(node, marker) {
-    if (node === edgeTarget && marker === edgeMarker) return;
-    if (edgeTarget) {
-      edgeTarget.removeEventListener('scroll', placeEdgeThumb);
-      for (const name of EDGE_MARKERS) edgeTarget.removeAttribute(name);
-    }
-    edgeTarget = node;
-    edgeMarker = marker;
-    if (node) {
-      node.addEventListener('scroll', placeEdgeThumb, { passive: true });
-      node.setAttribute(marker, '');
-    }
-  }
-
-  function syncEdgeScroll() {
-    const found = edgeTargetFor();
-    setEdgeTarget(found ? found.node : null, found ? found.marker : null);
-    if (edgeTarget) ensureEdgeBar();
-    placeEdgeThumb();
-  }
-
-  function edgeDown(event) {
-    if (event.button !== 0 || !edgeTarget || !edgeBar) return;
-    const box = edgeThumbBox(edgeTarget);
-    if (!box) return;
-    event.preventDefault();
-    event.stopPropagation();
-    // The list is virtualised and re-estimates row heights while it scrolls, so the browser's scroll
-    // anchoring fights a drag that keeps writing scrollTop; it is switched off for the drag (and for
-    // the moment after it), exactly as it was when the native thumb was the thing being grabbed.
-    if (edgeTarget.getAttribute('data-testid') === 'message-list') holdNoAnchor();
-    const range = edgeTarget.scrollHeight - edgeTarget.clientHeight;
-    const room = Math.max(1, innerHeight - EDGE_BAR_PAD * 2 - box.size);
-    // A press on the track centres the thumb under the pointer first, then drags from there.
-    if (event.target !== edgeBar.thumb) {
-      const ratio = Math.min(1, Math.max(0, (event.clientY - EDGE_BAR_PAD - box.size / 2) / room));
-      edgeTarget.scrollTop = ratio * range;
-    }
-    edgeDrag = { y: event.clientY, from: edgeTarget.scrollTop, range, room, node: edgeTarget };
-    edgeBar.host.setAttribute('data-drag', '');
-    try { edgeBar.host.setPointerCapture(event.pointerId); } catch {}
-  }
-
-  function edgeMove(event) {
-    if (!edgeDrag) return;
-    edgeDrag.node.scrollTop = edgeDrag.from + ((event.clientY - edgeDrag.y) / edgeDrag.room) * edgeDrag.range;
-  }
-
-  function edgeUp() {
-    if (!edgeDrag) return;
-    const wasList = edgeDrag.node.hasAttribute('data-hark-listscroll');
-    edgeDrag = null;
-    edgeBar?.host.removeAttribute('data-drag');
-    if (wasList) releaseNoAnchor();
-  }
-
-  function ensureEdgeBar() {
-    if (edgeBar) return edgeBar;
-    const host = document.createElement('div');
-    host.id = EDGE_BAR_ID;
-    host.setAttribute('aria-hidden', 'true');
-    const thumb = document.createElement('i');
-    host.append(thumb);
-    host.addEventListener('pointerdown', edgeDown);
-    host.addEventListener('pointermove', edgeMove);
-    host.addEventListener('pointerup', edgeUp);
-    host.addEventListener('pointercancel', edgeUp);
-    document.documentElement.append(host);
-    edgeBar = { host, thumb };
-    return edgeBar;
+    bindRail(cardRail, card);
+    // Bound once and kept: re-adding the marker would resize the list under the cursor and make the
+    // conversation jump (closing a card used to do exactly that).
+    bindRail(listRail, activeList());
+    listRail.hidden = !!reader;
+    cardRail.hidden = false;
+    paintRail(cardRail);
+    paintRail(listRail);
   }
 
   function scan() {
@@ -1524,7 +1546,7 @@
     applyColumnWidth(chatTarget);
     applyFillShapes();
     applyScrollFadeOff();
-    syncEdgeScroll();
+    syncRails();
   }
 
   function schedule() {
